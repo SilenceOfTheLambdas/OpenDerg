@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import {
   Camera,
+  Bug,
   ImagePlus,
   MousePointer2,
   Play,
@@ -78,6 +79,44 @@ export default function Live({ task: t }: { task: Task }) {
   useEffect(() => {
     if (rfb.current) rfb.current.viewOnly = !control;
   }, [control, connected]);
+  // Gathers what the agent needs to act on something noticed while playing.
+  async function report() {
+    try {
+      const shot = await action("screenshot");
+      // Runtime data exists only while a game is running.
+      const game: any = await action("inspect_runtime", { path: "." }).catch(
+        () => null,
+      );
+      const errors = (game?.errors || [])
+        .slice(-5)
+        .map((e: any) => `${e.file}:${e.line} — ${e.text}`);
+      compose(
+        id,
+        [
+          "Playtest report (screenshot attached).",
+          "What happened: ",
+          game?.fps !== undefined ? `Game FPS: ${game.fps}` : "",
+          errors.length ? "Recent errors:\n" + errors.join("\n") : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        [shot],
+      );
+    } catch (e) {
+      notice(e);
+    }
+  }
+  useEffect(() => {
+    // Captured first, so it works while the game has the keyboard.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "F8" || !display) return;
+      e.preventDefault();
+      e.stopPropagation();
+      report();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [id, display?.url]);
   async function launch() {
     wait(true);
     save("display", options);
@@ -283,6 +322,10 @@ export default function Live({ task: t }: { task: Task }) {
           }
         >
           <ImagePlus />
+        </button>
+        <button title="Report a problem · F8" onClick={report}>
+          <Bug />
+          Report
         </button>
         <span className="grow" />
         <button className="primary" onClick={() => takeover().catch(notice)}>

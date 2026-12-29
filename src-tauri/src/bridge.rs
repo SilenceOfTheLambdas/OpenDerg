@@ -157,8 +157,13 @@ fn call(h: &Shared, id: &str, name: &str, mut a: V) -> Result<V> {
                     "Unknown object {key}"
                 );
             }
-            b.items
-                .retain(|i| !ids.iter().any(|key| i["id"] == key.as_str()));
+            let (gone, kept): (Vec<V>, Vec<V>) = std::mem::take(&mut b.items)
+                .into_iter()
+                .partition(|i| ids.iter().any(|key| i["id"] == key.as_str()));
+            b.items = kept;
+            b.removed.extend(gone);
+            let excess = b.removed.len().saturating_sub(100);
+            b.removed.drain(..excess);
             b.selection.retain(|key| !ids.contains(key));
             b.revision += 1;
             x.save()?;

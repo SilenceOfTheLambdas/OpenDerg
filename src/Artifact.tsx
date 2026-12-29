@@ -12,6 +12,8 @@ import {
 } from "./model";
 import { Asset } from "./chat";
 
+import Sprite from "./Sprite";
+
 const RichText = lazy(() => import("./Markdown"));
 
 export default function Artifact({
@@ -24,7 +26,12 @@ export default function Artifact({
   const file = item.file!,
     id = item.task!;
   const page = /\.html?$/i.test(file);
-  const [content, show] = useState<{ text?: string; asset?: string }>();
+  const [content, show] = useState<{
+    text?: string;
+    asset?: string;
+    audio?: string;
+  }>();
+  const [animate, play] = useState(false);
   const [error, fail] = useState("");
   useEffect(() => {
     api("read", { id, file })
@@ -52,6 +59,11 @@ export default function Artifact({
     <div className="artifact" role="dialog" aria-label={file}>
       <div className="row bar">
         <b className="grow">{file}</b>
+        {content?.asset && (
+          <button onClick={() => play(!animate)}>
+            {animate ? "Show image" : "Animate frames"}
+          </button>
+        )}
         <button onClick={attach}>Attach to chat</button>
         {/\.tscn$/i.test(file) && (
           <button
@@ -89,8 +101,12 @@ export default function Artifact({
             // The browser example has no file server.
             {...(desktop ? { src: url } : { srcDoc: content.text })}
           />
+        ) : content?.asset && animate ? (
+          <Sprite asset={content.asset} />
         ) : content?.asset ? (
           <Asset asset={content.asset} />
+        ) : content?.audio ? (
+          <audio controls src={content.audio} />
         ) : /\.svg$/i.test(file) && content ? (
           <img
             alt={file}

@@ -38,7 +38,7 @@ test("drafts, attention, approval and explicit submission", async ({
 });
 test("canvas note, undo, redo and search", async ({ page }) => {
   await page.goto("/");
-  await page.locator("button[title=note]").click();
+  await page.locator('button[title^="note"]').click();
   await page.locator(".canvas canvas").click({ position: { x: 120, y: 140 } });
   await page.getByPlaceholder("Write here…").fill("Pixel art");
   await page.getByRole("button", { name: "Save" }).click();
@@ -226,4 +226,58 @@ test("a console error can be handed to the agent", async ({ page }) => {
   await expect(page.locator(".composer textarea")).toHaveValue(
     /Node not found: Player\/Sword\n\s+at: player.gd:12/,
   );
+});
+
+test("canvas tool keys, drag selection and alignment", async ({ page }) => {
+  await page.goto("/");
+  const canvas = page.locator(".canvas canvas");
+  await expect(canvas).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.keyboard.press("n");
+  await expect(page.getByTitle("note · N")).toHaveClass("on");
+  await page.keyboard.press("v");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + 5, box.y + 75);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 5, box.y + box.height - 75, {
+    steps: 5,
+  });
+  await page.mouse.up();
+  await expect(page.getByTitle("Align top")).toBeVisible();
+});
+
+test("an almost spent limit is called out", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText(
+    "Only 8% weekly usage left",
+  );
+});
+
+test("the design brief is kept and variations asks what to run", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTitle("Design brief").click();
+  await page.getByRole("textbox").last().fill("Cosy pixel art");
+  await page.getByRole("button", { name: "Save brief" }).click();
+  await page.getByTitle("Design brief").click();
+  await expect(page.getByRole("textbox").last()).toHaveValue("Cosy pixel art");
+  await page.keyboard.press("Escape");
+  await page.getByTitle("Variations").click();
+  await expect(
+    page.getByRole("button", { name: "Start 2 tasks" }),
+  ).toBeVisible();
+  await page.getByLabel("Codex attempts").fill("0");
+  await expect(
+    page.getByRole("button", { name: "Start 1 task" }),
+  ).toBeVisible();
+});
+
+test("variations does not start agents in the example", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTitle("Variations").click();
+  await page.getByLabel("Name").fill("Title screen");
+  await page.getByLabel("Request").fill("Draw a title screen");
+  await page.getByRole("button", { name: "Start 2 tasks" }).click();
+  await expect(page.getByText("This example is local.")).toBeVisible();
 });

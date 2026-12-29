@@ -44,6 +44,14 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 - **Fix an error.** In **Console → Errors**, **Fix this** puts that error in the message box.
 - **Screenshot to canvas.** In **Live**, the button beside the camera adds a screenshot to the board so you can draw on it.
 - **Restore files.** Each message sent from now on has **Restore files to before this**. It rolls back the task's files, not the conversation. Close Live first. Git-ignored files are left alone.
+- **Report a problem.** In **Live**, press **F8** or **Report**. A screenshot, the game's frame rate and recent errors go into the message box for you to describe what happened.
+- **Tidy up.** Rename a task from its details. Remove a project from the home list with its ×. On the canvas, drag a box to select, use the tool keys shown in each tooltip, and bring back items an agent removed.
+
+### Design brief, variations and previews
+
+- **Design brief** (book button above the task list): notes such as genre, art style and controls. Each task's agent gets them with its next message, and again after you edit them.
+- **Variations** (fork button): one request becomes up to three Claude Code and three Codex tasks. Each uses your plan limits. Their canvas frames sit side by side.
+- **Previews.** Sound files made by an agent play on the canvas. For a sprite sheet, open the image and choose **Animate frames**, then set columns, rows and speed.
 
 ### Inspect a playtest
 

@@ -49,7 +49,7 @@ export default function Controls({ task: t }: { task: Task }) {
   const [saving, save] = useState(false);
   // Read on open and after each turn, then every five minutes.
   useEffect(() => {
-    if (busy) return;
+    if (busy && options) return;
     load(t.provider);
     const timer = setInterval(() => load(t.provider), 300_000);
     return () => clearInterval(timer);
@@ -73,8 +73,20 @@ export default function Controls({ task: t }: { task: Task }) {
     }
   }
   const locked = busy || saving || !!t.merged;
+  const short = (
+    [
+      ["5-hour", options?.usage.fiveHour],
+      ["weekly", options?.usage.weekly],
+    ] as const
+  ).filter(([, limit]) => limit && limit.left <= 10);
   return (
     <div className="controls row">
+      {short.map(([name, limit]) => (
+        <p className="warning" role="alert" key={name}>
+          {limit!.left <= 0 ? "No" : "Only " + limit!.left + "%"} {name} usage
+          left. {resets(limit!.resetsAt)}
+        </p>
+      ))}
       <select
         aria-label="Model"
         value={t.model}

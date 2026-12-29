@@ -312,6 +312,19 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
             }
         }
     }
+    {
+        let mut x = h.lock().unwrap();
+        let brief = x.data.briefs.get(&t.root).cloned().unwrap_or_default();
+        // Sent once per task, and again after an edit.
+        if brief != t.briefed {
+            prompt = if brief.is_empty() {
+                format!("The project brief was removed.\n\n{prompt}")
+            } else {
+                format!("Project brief (applies to all work here):\n{brief}\n\n{prompt}")
+            };
+            x.edit(id)?.briefed = brief;
+        }
+    }
     if t.restored {
         prompt.push_str("\n\n(Note: the project files were restored to an earlier checkpoint. Read them again before relying on earlier changes.)");
         h.lock().unwrap().edit(id)?.restored = false;

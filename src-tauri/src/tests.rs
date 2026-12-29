@@ -647,3 +647,52 @@ fn restore_rolls_files_back() -> Result<()> {
     assert!(dispatch(&h, "restore", json!({"id":id,"message":"unknown"})).is_err());
     Ok(())
 }
+
+#[test]
+fn rename_forget_and_bring_back() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let root = h.lock().unwrap().task(&id)?.root.clone();
+    dispatch(&h, "rename", json!({"id":id,"name":"Rocks"}))?;
+    assert!(dispatch(&h, "rename", json!({"id":id,"name":" "})).is_err());
+    assert_eq!(
+        h.lock().unwrap().data.boards[&root].items[0]["text"],
+        "Rocks"
+    );
+    h.lock().unwrap().runs.insert(id.clone(), 0);
+    assert!(dispatch(&h, "forget", json!({"root":root})).is_err());
+    h.lock().unwrap().runs.clear();
+    dispatch(&h, "forget", json!({"root":root}))?;
+    assert!(h.lock().unwrap().data.projects.is_empty());
+    assert!(root.join("project.godot").is_file());
+    {
+        let mut x = h.lock().unwrap();
+        let board = x.data.boards.get_mut(&root).unwrap();
+        let item = board.items.remove(0);
+        board.removed.push(item);
+    }
+    dispatch(&h, "unremove", json!({"id":id}))?;
+    let x = h.lock().unwrap();
+    assert_eq!(x.data.boards[&root].items.len(), 1);
+    assert!(x.data.boards[&root].removed.is_empty());
+    Ok(())
+}
+
+#[test]
+fn brief_is_given_once_and_after_edits() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let root = h.lock().unwrap().task(&id)?.root.clone();
+    dispatch(&h, "brief", json!({"root":root,"text":" Cosy pixel art "}))?;
+    dispatch(&h, "send", json!({"id":id,"text":"go"}))?;
+    settle(&h, &id)?;
+    let x = h.lock().unwrap();
+    assert_eq!(x.task(&id)?.briefed, "Cosy pixel art");
+    drop(x);
+    assert!(dispatch(&h, "brief", json!({"root":"/elsewhere","text":"x"})).is_err());
+    fs::write(
+        h.lock().unwrap().task(&id)?.path.join("jump.wav"),
+        b"RIFFdata",
+    )?;
+    let sound = dispatch(&h, "read", json!({"id":id,"file":"jump.wav"}))?;
+    assert!(s(&sound["audio"]).starts_with("data:audio/wav;base64,"));
+    Ok(())
+}

@@ -30,6 +30,8 @@ import {
   Box,
   ArrowRight,
   FolderPlus,
+  BookOpen,
+  Split,
 } from "lucide-react";
 import logo from "../logo.svg";
 import { landscape } from "./art";
@@ -52,6 +54,7 @@ import {
   useStudio,
 } from "./model";
 import Chat, { Badge } from "./chat";
+import Variations from "./Variations";
 import "./style.css";
 const Canvas = lazy(() => import("./Canvas")),
   Live = lazy(() => import("./Live")),
@@ -112,24 +115,31 @@ function Home({ dialog }: { dialog: (s: string) => void }) {
           </button>
         </div>
         {data.projects.map((root) => (
-          <button
-            className="projectrow"
-            key={root}
-            onClick={() =>
-              select(
-                data.tasks.find((t) => t.root === root && !t.archived)?.id ||
-                  "",
-                root,
-              )
-            }
-          >
-            <FolderOpen />
-            <div className="grow">
-              {nameOf(root)}
-              <small>{root}</small>
-            </div>
-            <ChevronRight />
-          </button>
+          <div className="row" key={root}>
+            <button
+              className="projectrow grow"
+              onClick={() =>
+                select(
+                  data.tasks.find((t) => t.root === root && !t.archived)?.id ||
+                    "",
+                  root,
+                )
+              }
+            >
+              <FolderOpen />
+              <div className="grow">
+                {nameOf(root)}
+                <small>{root}</small>
+              </div>
+              <ChevronRight />
+            </button>
+            <button
+              title="Remove from this list (files are kept)"
+              onClick={() => api("forget", { root }).catch(notice)}
+            >
+              <X />
+            </button>
+          </div>
         ))}
         <button className="projectrow" onClick={sample}>
           <img src={sky} />
@@ -162,7 +172,8 @@ function Modal({
     [provider, change] = useState("Claude Code"),
     [model, modelName] = useState(""),
     [template, choose] = useState("2D"),
-    [init, confirm] = useState(false);
+    [init, confirm] = useState(false),
+    [brief, describe] = useState(data.briefs?.[root] || "");
   const [settings, edit] = useState(data.settings || {}),
     [checks, check] = useState<Record<string, boolean>>({}),
     [busy, wait] = useState(false),
@@ -210,6 +221,9 @@ function Modal({
         case "Settings":
           await api("settings", { settings });
           break;
+        case "Design brief":
+          await api("brief", { root, text: brief });
+          break;
         case "Discard task":
           await api("discard", { id: task!.id, confirm: name });
           await select("", root);
@@ -240,6 +254,7 @@ function Modal({
       "Open project",
       "Settings",
       "Archived tasks",
+      ...(root ? ["Design brief", "Variations"] : []),
     ].map((label) => ({ label, run: () => dialog(label) })),
     ...data.tasks
       .filter((t) => !t.archived)
@@ -369,6 +384,18 @@ function Modal({
                 </p>
               </>
             )}
+            {mode === "Design brief" && (
+              <label>
+                Standing notes for every agent on this project
+                <textarea
+                  autoFocus
+                  rows={10}
+                  value={brief}
+                  placeholder="Genre, art style, controls, naming rules…"
+                  onChange={(e) => describe(e.target.value)}
+                />
+              </label>
+            )}
             {mode === "Settings" && (
               <>
                 <label>
@@ -447,7 +474,26 @@ function Modal({
             )}
             {mode === "Task details" && task && (
               <>
-                <h3>{task.name}</h3>
+                <label>
+                  Name
+                  <div className="row">
+                    <input
+                      defaultValue={task.name}
+                      onChange={(e) => rename(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        api("rename", { id: task.id, name })
+                          .then(close)
+                          .catch(notice)
+                      }
+                      disabled={!name.trim()}
+                    >
+                      Rename
+                    </button>
+                  </div>
+                </label>
                 <p>{task.path}</p>
                 <p>
                   {task.branch} → {task.base}
@@ -515,11 +561,13 @@ function Modal({
                     ? "Working…"
                     : mode === "Settings"
                       ? "Save settings"
-                      : mode === "New task"
-                        ? "Create task"
-                        : mode === "New project"
-                          ? "Create project"
-                          : mode}
+                      : mode === "Design brief"
+                        ? "Save brief"
+                        : mode === "New task"
+                          ? "Create task"
+                          : mode === "New project"
+                            ? "Create project"
+                            : mode}
                 </button>
               </div>
             )}
@@ -801,6 +849,18 @@ function App() {
                   <h3>Tasks</h3>
                   <span className="grow" />
                   <button
+                    title="Design brief"
+                    onClick={() => dialog("Design brief")}
+                  >
+                    <BookOpen />
+                  </button>
+                  <button
+                    title="Variations"
+                    onClick={() => dialog("Variations")}
+                  >
+                    <Split />
+                  </button>
+                  <button
                     title="Archived tasks"
                     onClick={() => dialog("Archived tasks")}
                   >
@@ -963,7 +1023,8 @@ function App() {
             : "No requests"}
         </button>
       </footer>
-      {modal && (
+      {modal === "Variations" && <Variations close={() => dialog("")} />}
+      {modal && modal !== "Variations" && (
         <Modal
           key={modal}
           mode={modal}

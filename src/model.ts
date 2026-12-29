@@ -53,11 +53,17 @@ export type Options = {
   models: { id: string; name: string; efforts: string[]; auto: boolean }[];
   usage: { fiveHour: Limit | null; weekly: Limit | null };
 };
-export type Board = { revision: number; items: Item[]; selection: string[] };
+export type Board = {
+  revision: number;
+  items: Item[];
+  selection: string[];
+  removed?: Item[];
+};
 export type Data = {
   projects: string[];
   tasks: Task[];
   boards: Record<string, Board>;
+  briefs?: Record<string, string>;
   settings: {
     limit?: number;
     godot?: string;
@@ -340,6 +346,8 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
         text: `<body style="background:#17131f;color:#eee;font-family:system-ui;text-align:center">
 <h1>Emberfall</h1><button onclick="this.textContent='Loading the valley…'">Start game</button></body>`,
       } as T;
+    } else if (op === "brief") {
+      data.briefs = { ...data.briefs, [args.root]: args.text };
     } else if (op === "board") {
       Object.assign(data.boards[st.root], {
         items: args.items,

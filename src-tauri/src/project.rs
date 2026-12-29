@@ -281,7 +281,18 @@ pub fn handle(x: &mut Hub, op: &str, a: &V) -> Result<V> {
         "read" => {
             let path = file(&t.path, s(&a["file"]))?;
             ensure!(path.metadata()?.len() <= 24_000_000, "File too large");
+            let audio = match path.extension().and_then(|e| e.to_str()) {
+                Some("wav") => Some("wav"),
+                Some("ogg") => Some("ogg"),
+                Some("mp3") => Some("mpeg"),
+                _ => None,
+            };
             let bytes = fs::read(path)?;
+            if let Some(kind) = audio {
+                return Ok(
+                    json!({"audio":format!("data:audio/{kind};base64,{}",B64.encode(bytes))}),
+                );
+            }
             if let Ok(key) = put(x, &bytes) {
                 return Ok(json!({"asset":key}));
             }
@@ -290,7 +301,7 @@ pub fn handle(x: &mut Hub, op: &str, a: &V) -> Result<V> {
         }
         "merge" | "archive" | "discard" => {
             ensure!(
-                !x.runs.contains_key(id) && t.queue.is_none() && !x.displays.contains_key(id),
+                !x.runs.contains_key(id) && t.queue.is_none() && !x.has_display(id),
                 "Stop the task and close Live first"
             );
             if op == "merge" {

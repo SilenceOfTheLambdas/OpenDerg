@@ -267,19 +267,41 @@ async fn relay(listener: std::net::TcpListener, path: PathBuf, secret: String) -
     Ok(())
 }
 pub fn launch(h: &Shared, id: &str, a: &V) -> Result<V> {
+    // One launch at a time, so two never pick the same display number. Starting
+    // takes seconds, and the hub stays unlocked meanwhile.
+    static LAUNCHING: Mutex<()> = Mutex::new(());
+    let _one = LAUNCHING.lock().unwrap_or_else(|e| e.into_inner());
+    let (t, godot, taken, runtime) = {
+        let mut x = h.lock().unwrap();
+        if x.displays.contains_key(id) {
+            return info(&mut x, id, a);
+        }
+        let t = x.task(id)?.clone();
+        ensure!(!t.archived && !t.merged, "Task is closed");
+        let taken: Vec<String> = x.displays.values().map(|d| d.number.clone()).collect();
+        x.launching.insert(id.into());
+        (t, engine(&x).to_owned(), taken, x.runtime.clone())
+    };
+    let started = start(&t, &godot, &taken, &runtime, a);
     let mut x = h.lock().unwrap();
-    if x.displays.contains_key(id) {
-        return info(&mut x, id, a);
-    }
-    let t = x.task(id)?.clone();
-    ensure!(!t.archived && !t.merged, "Task is closed");
+    x.launching.remove(id);
+    x.displays.insert(id.into(), started?);
+    info(&mut x, id, a)
+}
+fn start(
+    t: &Task,
+    engine: &str,
+    taken: &[String],
+    runtime: &tokio::runtime::Handle,
+    a: &V,
+) -> Result<Display> {
     let tmp = tempfile::tempdir()?;
     let path = tmp.path();
     let sock = path.join("rfb");
     let n = (110..500)
         .find(|n| {
             !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
-                && !x.displays.values().any(|d| d.number == format!(":{n}"))
+                && !taken.contains(&format!(":{n}"))
         })
         .context("No available display")?;
     let number = format!(":{n}");
@@ -348,7 +370,7 @@ pub fn launch(h: &Shared, id: &str, a: &V) -> Result<V> {
     );
     d.start(Command::new("openbox"))?;
     d.plugin = Some(Managed::install(&t.path)?);
-    let mut godot = Command::new(engine(&x));
+    let mut godot = Command::new(engine);
     godot
         .current_dir(&t.path)
         .args([
@@ -368,11 +390,10 @@ pub fn launch(h: &Shared, id: &str, a: &V) -> Result<V> {
             .env("LIBGL_ALWAYS_SOFTWARE", "1");
     }
     d.start(godot)?;
-    d.relay = Some(x.runtime.spawn(async move {
+    d.relay = Some(runtime.spawn(async move {
         let _ = relay(server, sock, secret).await;
     }));
-    x.displays.insert(id.into(), d);
-    info(&mut x, id, a)
+    Ok(d)
 }
 pub fn info(x: &mut Hub, id: &str, a: &V) -> Result<V> {
     let Some(d) = x.displays.get_mut(id) else {

@@ -76,6 +76,8 @@ struct Task {
     followups: Vec<V>,
     /// Files were rolled back, which the next prompt tells the agent.
     restored: bool,
+    /// The project brief this task's agent was last given.
+    briefed: String,
     usage: V,
     updated: u64,
 }
@@ -85,6 +87,8 @@ struct Board {
     revision: u64,
     items: Vec<V>,
     selection: Vec<String>,
+    /// Items an agent removed, so the user can bring them back.
+    removed: Vec<V>,
 }
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
@@ -92,6 +96,8 @@ struct Data {
     projects: Vec<PathBuf>,
     tasks: Vec<Task>,
     boards: HashMap<PathBuf, Board>,
+    /// Per project: standing notes every agent is given.
+    briefs: HashMap<PathBuf, String>,
     settings: V,
 }
 struct Hub {
@@ -104,6 +110,8 @@ struct Hub {
     displays: HashMap<String, live::Display>,
     /// Worktree trees already shown on the canvas, for tasks with an agent run.
     baselines: HashMap<String, String>,
+    /// Tasks whose private display is still starting.
+    launching: std::collections::HashSet<String>,
     runtime: tokio::runtime::Handle,
     #[cfg(feature = "desktop")]
     app: Option<tauri::AppHandle>,
@@ -144,6 +152,7 @@ impl Hub {
             gates: HashMap::new(),
             displays: HashMap::new(),
             baselines: HashMap::new(),
+            launching: Default::default(),
             runtime,
             #[cfg(feature = "desktop")]
             app: None,
@@ -162,6 +171,9 @@ impl Hub {
             .iter()
             .find(|t| t.id == id)
             .context("Select a task")
+    }
+    fn has_display(&self, id: &str) -> bool {
+        self.displays.contains_key(id) || self.launching.contains(id)
     }
     fn edit(&mut self, id: &str) -> Result<&mut Task> {
         self.data
@@ -354,6 +366,47 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
             t.effort = s(&a["effort"]).into();
         }
         "unqueue" => x.edit(id)?.followups.clear(),
+        "brief" => {
+            let root = PathBuf::from(s(&a["root"]));
+            ensure!(x.data.projects.contains(&root), "Unknown project");
+            let text = s(&a["text"]).trim();
+            ensure!(
+                text.len() <= 20_000,
+                "Keep the brief under 20,000 characters"
+            );
+            x.data.briefs.insert(root, text.into());
+        }
+        "rename" => {
+            let name = s(&a["name"]).trim().to_owned();
+            ensure!(!name.is_empty(), "Enter a task name");
+            let t = x.edit(id)?;
+            let (old, root) = (std::mem::replace(&mut t.name, name.clone()), t.root.clone());
+            let board = x.data.boards.entry(root).or_default();
+            // The frame keeps its own label if someone rewrote it.
+            for item in &mut board.items {
+                if item["task"] == id && item["type"] == "frame" && item["text"] == old.as_str() {
+                    item["text"] = json!(name);
+                    board.revision += 1;
+                }
+            }
+        }
+        // Only drops the entry: files, tasks and the board stay for reopening.
+        "forget" => {
+            let root = PathBuf::from(s(&a["root"]));
+            ensure!(
+                !x.data.tasks.iter().any(|t| t.root == root
+                    && (x.runs.contains_key(&t.id) || x.has_display(&t.id) || t.queue.is_some())),
+                "Stop this project's agents and displays first"
+            );
+            x.data.projects.retain(|p| *p != root);
+        }
+        "unremove" => {
+            let root = x.task(id)?.root.clone();
+            let board = x.data.boards.entry(root).or_default();
+            let back = std::mem::take(&mut board.removed);
+            board.items.extend(back);
+            board.revision += 1;
+        }
         "settings" => {
             x.data.settings = a["settings"].clone();
             x.save()?;

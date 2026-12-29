@@ -29,6 +29,8 @@ import {
   Download,
   Trash2,
   AlignStartVertical,
+  AlignStartHorizontal,
+  ArchiveRestore,
   MessageSquarePlus,
   Magnet,
   FolderInput,
@@ -61,6 +63,17 @@ const tools = [
   ["frame", Frame],
   ["comment", MessageSquarePlus],
 ] as const;
+const shortcuts: Record<string, string> = {
+  v: "select",
+  h: "pan",
+  n: "note",
+  t: "text",
+  b: "box",
+  a: "arrow",
+  p: "pen",
+  f: "frame",
+  c: "comment",
+};
 function Picture({ item: i }: { item: Item }) {
   const [image, show] = useState<HTMLImageElement>();
   useEffect(() => {
@@ -83,6 +96,13 @@ export default function Canvas({ task: t }: { task: Task }) {
     [drawing, draw] = useState<Item>(),
     [edit, editItem] = useState<Item>(),
     [preview, open] = useState("");
+  const [band, stretch] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    keep: string[];
+  }>();
   const ref = useRef<HTMLDivElement>(null),
     stage = useRef<Konva.Stage>(null),
     trans = useRef<Konva.Transformer>(null),
@@ -180,6 +200,12 @@ export default function Canvas({ task: t }: { task: Task }) {
       })
       .finally(() => (lock.current = false));
   }
+  function align(axis: "x" | "y") {
+    const to = Math.min(
+      ...items.filter((i) => sel.includes(i.id)).map((i) => i[axis]),
+    );
+    commit(items.map((i) => (sel.includes(i.id) ? { ...i, [axis]: to } : i)));
+  }
   function step(back = true) {
     const a = back ? undo : redo,
       b = back ? redo : undo,
@@ -203,6 +229,8 @@ export default function Canvas({ task: t }: { task: Task }) {
         choose("select");
         select([]);
       }
+      const picked = !e.ctrlKey && !e.altKey && !e.metaKey && shortcuts[e.key];
+      if (picked) choose(picked);
       if (e.ctrlKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         step(!e.shiftKey);
@@ -263,7 +291,12 @@ export default function Canvas({ task: t }: { task: Task }) {
   function start(e: Konva.KonvaEventObject<MouseEvent>) {
     if (tool === "pan" || e.target.getParent() === trans.current) return;
     if (tool === "select") {
-      if (e.target === stage.current) select([]);
+      // Dragging over empty canvas selects; Shift adds to what is selected.
+      if (e.target === stage.current) {
+        const keep = e.evt.shiftKey ? sel : [];
+        if (!keep.length) select([]);
+        stretch({ ...point(), w: 0, h: 0, keep });
+      }
       return;
     }
     const i: Item = {
@@ -282,6 +315,11 @@ export default function Canvas({ task: t }: { task: Task }) {
     choose("select");
   }
   function move() {
+    if (band) {
+      const p = point();
+      stretch({ ...band, w: p.x - band.x, h: p.y - band.y });
+      return;
+    }
     if (!drawing) return;
     const i = drawing,
       { x, y } = point(),
@@ -295,6 +333,25 @@ export default function Canvas({ task: t }: { task: Task }) {
     });
   }
   function end() {
+    if (band) {
+      const left = Math.min(band.x, band.x + band.w),
+        top = Math.min(band.y, band.y + band.h),
+        right = left + Math.abs(band.w),
+        bottom = top + Math.abs(band.h);
+      stretch(undefined);
+      // Only items wholly inside, so a frame is not caught by its contents.
+      const inside = items.filter(
+        (i) =>
+          !i.points &&
+          i.x >= left &&
+          i.y >= top &&
+          i.x + i.w <= right &&
+          i.y + i.h <= bottom,
+      );
+      if (inside.length)
+        select([...new Set([...band.keep, ...inside.map((i) => i.id)])]);
+      return;
+    }
     if (!drawing) return;
     let i = drawing;
     if (["box", "frame"].includes(i.type))
@@ -517,6 +574,18 @@ export default function Canvas({ task: t }: { task: Task }) {
                 </Group>
               );
             })}
+          {band && (
+            <Rect
+              x={band.x}
+              y={band.y}
+              width={band.w}
+              height={band.h}
+              fill="#9563ff22"
+              stroke="#b395ff"
+              strokeWidth={1 / cam.z}
+              listening={false}
+            />
+          )}
           <Transformer
             ref={trans}
             rotateEnabled={false}
@@ -546,7 +615,13 @@ export default function Canvas({ task: t }: { task: Task }) {
           <button
             className={name === tool ? "on" : ""}
             key={name}
-            title={name}
+            title={
+              name +
+              " · " +
+              Object.keys(shortcuts)
+                .find((k) => shortcuts[k] === name)!
+                .toUpperCase()
+            }
             onClick={() => choose(name)}
           >
             <Icon />
@@ -588,18 +663,14 @@ export default function Canvas({ task: t }: { task: Task }) {
               <Trash2 />
             </button>
             {sel.length > 1 && (
-              <button
-                title="Align left"
-                onClick={() =>
-                  commit(
-                    items.map((i) =>
-                      sel.includes(i.id) ? { ...i, x: active!.x } : i,
-                    ),
-                  )
-                }
-              >
-                <AlignStartVertical />
-              </button>
+              <>
+                <button title="Align left" onClick={() => align("x")}>
+                  <AlignStartVertical />
+                </button>
+                <button title="Align top" onClick={() => align("y")}>
+                  <AlignStartHorizontal />
+                </button>
+              </>
             )}
             {active?.file && (
               <button title="Open file" onClick={() => open(active.id)}>
@@ -619,6 +690,16 @@ export default function Canvas({ task: t }: { task: Task }) {
               </button>
             )}
           </>
+        )}
+        {!!board.removed?.length && (
+          <button
+            title={
+              "Bring back " + board.removed.length + " removed by an agent"
+            }
+            onClick={() => api("unremove", { id: t.id }).catch(notice)}
+          >
+            <ArchiveRestore />
+          </button>
         )}
         <button title="Export PNG" onClick={() => exportPng().catch(notice)}>
           <Download />

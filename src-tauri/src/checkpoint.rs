@@ -56,7 +56,7 @@ pub fn restore(h: &Shared, id: &str, message: &str) -> Result<()> {
         !x.runs.contains_key(id) && t.queue.is_none(),
         "Stop the agent first"
     );
-    ensure!(!x.displays.contains_key(id), "Close Live first");
+    ensure!(!x.has_display(id), "Close Live first");
     let commit: String = x.db.query_row(
         "SELECT json_extract(body,'$.checkpoint') FROM chat WHERE id=? AND task=?",
         [message, id],
