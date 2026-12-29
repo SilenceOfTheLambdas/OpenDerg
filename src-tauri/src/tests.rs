@@ -256,6 +256,23 @@ fn mcp_board_and_feedback() -> Result<()> {
     let note = call("add_note", json!({"text":"Reference"}))?;
     assert_eq!(note["text"], "Reference");
     assert!(dispatch(&h, "board", json!({"id":id,"revision":1,"items":[]})).is_err());
+    let root = h.lock().unwrap().task(&id)?.root.clone();
+    let ids = |h: &Shared| -> Vec<V> {
+        let x = h.lock().unwrap();
+        x.data.boards[&root]
+            .items
+            .iter()
+            .map(|i| i["id"].clone())
+            .collect()
+    };
+    let before = ids(&h);
+    // One unknown id rejects the whole request.
+    let partial = json!({"objectIds":[note["id"],"missing"]});
+    assert!(call("delete_objects", partial).is_err());
+    assert_eq!(ids(&h), before);
+    call("delete_objects", json!({"objectIds":[note["id"]]}))?;
+    assert_eq!(ids(&h).len(), before.len() - 1);
+    assert!(!ids(&h).contains(&note["id"]));
     let th = thread::spawn(move || call("ask_user", json!({"questions":[{"prompt":"Mood?"}]})));
     for _ in 0..80 {
         let t = h.lock().unwrap().task(&id)?.clone();
@@ -491,6 +508,54 @@ fn real_options() -> Result<()> {
         let models = v["models"].as_array().unwrap();
         eprintln!("{provider}: {} models, usage {}", models.len(), v["usage"]);
         assert!(!models.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn agent_files_reach_the_canvas() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    fs::write(t.path.join("old.gd"), "extends Node")?;
+    artifacts::begin(&h, &t);
+    fs::create_dir(t.path.join("artifacts"))?;
+    fs::write(t.path.join("artifacts/menu page.html"), "<h1>Menu</h1>")?;
+    fs::write(t.path.join("icon.png"), b"\x89PNG\r\n\x1a\n")?;
+    fs::write(t.path.join("icon.png.import"), "cache")?;
+    artifacts::publish(&h, &id)?;
+    let cards = |h: &Shared| -> Vec<V> {
+        let x = h.lock().unwrap();
+        let items = &x.data.boards[&t.root].items;
+        items
+            .iter()
+            .filter(|i| i["file"].is_string())
+            .cloned()
+            .collect()
+    };
+    let first = cards(&h);
+    assert_eq!(
+        first.len(),
+        2,
+        "earlier and cache files are left out: {first:?}"
+    );
+    assert_eq!(first[0]["type"], "file");
+    assert_eq!(first[1]["type"], "image");
+    // A later pass updates in place and drops deleted files.
+    fs::write(t.path.join("icon.png"), b"\x89PNG\r\n\x1a\nmore")?;
+    fs::remove_file(t.path.join("artifacts/menu page.html"))?;
+    artifacts::publish(&h, &id)?;
+    let second = cards(&h);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0]["id"], first[1]["id"]);
+    assert_ne!(second[0]["asset"], first[1]["asset"]);
+
+    fs::write(t.path.join("a b.html"), "ok")?;
+    let (mime, body) = artifacts::resource(&h, &format!("/{id}/a%20b.html"))?;
+    assert!(mime.starts_with("text/html"));
+    assert_eq!(body, b"ok");
+    std::os::unix::fs::symlink("/etc/hostname", t.path.join("out.html"))?;
+    for escape in ["out.html", "../../studio.sqlite", "..%2F..%2Fstudio.sqlite"] {
+        assert!(artifacts::resource(&h, &format!("/{id}/{escape}")).is_err());
     }
     Ok(())
 }

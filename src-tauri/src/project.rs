@@ -13,6 +13,9 @@ pub fn file(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 pub fn put(x: &Hub, bytes: &[u8]) -> Result<String> {
+    store(&x.dir, bytes)
+}
+pub fn store(dir: &Path, bytes: &[u8]) -> Result<String> {
     ensure!(bytes.len() <= 24_000_000, "Image exceeds 24 MB");
     let ext = if bytes.starts_with(b"\x89PNG") {
         "png"
@@ -26,7 +29,7 @@ pub fn put(x: &Hub, bytes: &[u8]) -> Result<String> {
         bail!("Use PNG, JPEG, GIF or WebP")
     };
     let key = format!("{}.{ext}", uid());
-    fs::write(x.dir.join("assets").join(&key), bytes)?;
+    fs::write(dir.join("assets").join(&key), bytes)?;
     Ok(key)
 }
 pub fn asset(x: &Hub, a: &V) -> Result<V> {
@@ -75,7 +78,7 @@ fn init(root: &Path, template: &str) -> Result<()> {
     fs::write(root.join(".gitignore"), ".godot/\n.export/\n")?;
     Ok(())
 }
-fn snapshot(t: &Task) -> Result<String> {
+pub fn snapshot(t: &Task) -> Result<String> {
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
     let call = |args: &[&str]| -> Result<String> {
@@ -308,6 +311,12 @@ pub fn handle(x: &mut Hub, op: &str, a: &V) -> Result<V> {
                 )?;
                 git(&t.root, &["branch", "-D", &t.branch])?;
                 x.data.tasks.retain(|t| t.id != id);
+                if let Some(board) = x.data.boards.get_mut(&t.root) {
+                    board
+                        .items
+                        .retain(|i| i["task"] != id || !i["file"].is_string());
+                    board.revision += 1;
+                }
             }
         }
         _ => bail!("Unknown command"),

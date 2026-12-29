@@ -178,3 +178,28 @@ test("model, mode and effort are chosen under the composer", async ({
   await expect(effort).toHaveCount(0);
   await expect(mode.locator("option[value=auto]")).toBeDisabled();
 });
+
+test("an agent's page opens from the canvas and responds", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".canvas canvas")).toBeVisible();
+  const box = (await page.locator(".canvas canvas").boundingBox())!;
+  const camera = JSON.parse(
+    (await page.evaluate(() => localStorage.getItem("camerasample0"))) ||
+      "null",
+  ) || { x: 0, y: 0, z: 1 };
+  // Centre of the sample file card, in board coordinates.
+  await page.mouse.dblclick(
+    box.x + camera.x + 867 * camera.z,
+    box.y + camera.y + 360 * camera.z,
+  );
+  const frame = page.frameLocator(".artifact iframe");
+  await frame.getByRole("button", { name: "Start game" }).click();
+  await expect(frame.getByRole("button")).toHaveText("Loading the valley…");
+  await expect(page.locator(".artifact iframe")).toHaveAttribute(
+    "sandbox",
+    "allow-scripts",
+  );
+  await page.screenshot({ path: "test-results/artifact.png" });
+  await page.getByTitle("Close preview").click();
+  await expect(page.locator(".artifact")).toHaveCount(0);
+});

@@ -1,5 +1,5 @@
 use super::*;
-const INSTRUCTIONS:&str="You are a game development agent working in an isolated Git worktree. Use openderg MCP ask_user for decisions and visual choices. Use the canvas for designs. Use the Godot tools for editor actions, only operate on the private display. Do not change branches, merge, or touch the managed addons/openderg_bridge. Report any unsaved editor changes.";
+const INSTRUCTIONS:&str="You are a game development agent working in an isolated Git worktree. Use openderg MCP ask_user for decisions and visual choices. Use the canvas for designs, and remove outdated items with delete_objects. Files you create or change in the worktree appear on the canvas automatically; save mockups and prototypes under artifacts/ as images or self-contained HTML. Use the Godot tools for editor actions, only operate on the private display. Do not change branches, merge, or touch the managed addons/openderg_bridge. Report any unsaved editor changes.";
 pub fn enqueue(h: &Shared, id: &str, a: V) -> Result<V> {
     {
         let mut x = h.lock().unwrap();
@@ -45,12 +45,21 @@ pub fn schedule(h: &Shared) {
         let _ = x.save();
         let h = h.clone();
         thread::spawn(move || {
+            artifacts::begin(&h, &t);
             let res = run(&h, &t, &a);
             // A terminated provider will never send completion events for its open tools.
             {
                 let x = h.lock().unwrap();
                 let _ = x.close_tools(&t.id);
             }
+            if let Err(e) = artifacts::publish(&h, &t.id) {
+                let x = h.lock().unwrap();
+                let _ = x.msg(
+                    &t.id,
+                    json!({"kind":"error","text":format!("Canvas not updated: {e:#}")}),
+                );
+            }
+            h.lock().unwrap().baselines.remove(&t.id);
             let changed = project::changed(&t);
             {
                 let mut x = h.lock().unwrap();
@@ -82,6 +91,8 @@ pub fn schedule(h: &Shared) {
     }
 }
 pub fn request(h: &Shared, id: &str, mut m: V) -> Result<mpsc::Receiver<V>> {
+    // Show what the question is about before asking it.
+    let _ = artifacts::publish(h, id);
     let (tx, rx) = mpsc::channel();
     let mut x = h.lock().unwrap();
     ensure!(

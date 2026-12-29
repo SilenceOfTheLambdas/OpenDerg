@@ -41,6 +41,8 @@ export type Item = {
   h: number;
   text?: string;
   asset?: string;
+  /** Set on cards for files an agent created or changed. */
+  file?: string;
   points?: number[];
   color?: string;
   task?: string;
@@ -86,6 +88,8 @@ export type Msg = {
   answer?: string[] | boolean;
   details?: any;
   assets?: string[];
+  files?: string[];
+  skipped?: number;
   duration?: number;
   done?: boolean;
   failed?: boolean;
@@ -170,6 +174,19 @@ function demo() {
       frame("a", "image", 63, 80, 629, 318, "Twilight pass", "scene0"),
       frame("b", "image", 63, 416, 306, 155, "Moonlit pass", "scene1"),
       frame("c", "image", 386, 416, 306, 155, "Sunset pass", "scene2"),
+      {
+        ...frame(
+          "h",
+          "file",
+          750,
+          300,
+          235,
+          120,
+          "artifacts/title-screen.html",
+        ),
+        file: "artifacts/title-screen.html",
+        task: "sample2",
+      },
       frame(
         "n",
         "note",
@@ -307,6 +324,11 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
         mode: args.mode,
         effort: args.effort,
       });
+    } else if (op === "read") {
+      return {
+        text: `<body style="background:#17131f;color:#eee;font-family:system-ui;text-align:center">
+<h1>Emberfall</h1><button onclick="this.textContent='Loading the valley…'">Start game</button></body>`,
+      } as T;
     } else if (op === "board") {
       Object.assign(data.boards[st.root], {
         items: args.items,

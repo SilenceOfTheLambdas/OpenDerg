@@ -368,6 +368,15 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
         ))}
       </div>
     );
+  if (m.kind === "artifacts")
+    return (
+      <button className="jump" onClick={() => set({ view: "Canvas" })}>
+        <Layers />
+        {m.files!.length === 1 ? m.files![0] : m.files!.length + " files"} on
+        the canvas
+        {m.skipped ? " (" + m.skipped + " more in Changes)" : ""}
+      </button>
+    );
   const user = m.kind === "user";
   const raw = <div className="plainText">{m.text}</div>;
   const body =

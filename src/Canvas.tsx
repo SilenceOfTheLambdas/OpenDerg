@@ -32,6 +32,7 @@ import {
   MessageSquarePlus,
   Magnet,
   FolderInput,
+  Eye,
 } from "lucide-react";
 import {
   api,
@@ -47,6 +48,7 @@ import {
   prefs,
   save,
 } from "./model";
+import Artifact from "./Artifact";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 const tools = [
   ["select", MousePointer2],
@@ -79,7 +81,8 @@ export default function Canvas({ task: t }: { task: Task }) {
   const [tool, choose] = useState("select"),
     [snap, toggle] = useState(false),
     [drawing, draw] = useState<Item>(),
-    [edit, editItem] = useState<Item>();
+    [edit, editItem] = useState<Item>(),
+    [preview, open] = useState("");
   const ref = useRef<HTMLDivElement>(null),
     stage = useRef<Konva.Stage>(null),
     trans = useRef<Konva.Transformer>(null),
@@ -341,6 +344,7 @@ export default function Canvas({ task: t }: { task: Task }) {
     }
   }
   const active = items.find((i) => i.id === sel[0]);
+  const shown = items.find((i) => i.id === preview && i.file);
   return (
     <div
       ref={ref}
@@ -403,7 +407,10 @@ export default function Canvas({ task: t }: { task: Task }) {
                       );
                     else if (!sel.includes(i.id)) select([i.id]);
                   }}
-                  onDblClick={() => !line && i.type !== "image" && editItem(i)}
+                  onDblClick={() => {
+                    if (i.file) open(i.id);
+                    else if (!line && i.type !== "image") editItem(i);
+                  }}
                   onDragEnd={(e) => {
                     if (e.target !== e.currentTarget) return;
                     const p = e.target.position(),
@@ -445,28 +452,37 @@ export default function Canvas({ task: t }: { task: Task }) {
                           width={i.w}
                           height={i.h}
                           fill={
-                            note
-                              ? i.color ||
-                                (i.type === "comment" ? "#c2eee4" : "#ffe6a5")
-                              : frame
-                                ? "#202026"
-                                : i.type === "box"
-                                  ? "#9563ff35"
-                                  : "transparent"
+                            i.file
+                              ? "#25232f"
+                              : note
+                                ? i.color ||
+                                  (i.type === "comment" ? "#c2eee4" : "#ffe6a5")
+                                : frame
+                                  ? "#202026"
+                                  : i.type === "box"
+                                    ? "#9563ff35"
+                                    : "transparent"
                           }
                           stroke={
-                            frame
-                              ? "#494851"
-                              : i.type === "box"
-                                ? "#b395ff"
-                                : undefined
+                            i.file
+                              ? "#7e63c4"
+                              : frame
+                                ? "#494851"
+                                : i.type === "box"
+                                  ? "#b395ff"
+                                  : undefined
                           }
                           cornerRadius={7}
                         />
                       )}
                       {i.type !== "image" && (
                         <Text
-                          text={i.text}
+                          text={
+                            i.file
+                              ? i.file.split("/").pop() +
+                                "\n\nDouble-click to open"
+                              : i.text
+                          }
                           width={i.w}
                           y={frame ? -29 : 0}
                           padding={frame ? 0 : 16}
@@ -573,7 +589,12 @@ export default function Canvas({ task: t }: { task: Task }) {
                 <AlignStartVertical />
               </button>
             )}
-            {active?.asset && (
+            {active?.file && (
+              <button title="Open file" onClick={() => open(active.id)}>
+                <Eye />
+              </button>
+            )}
+            {active?.asset && !active.file && (
               <button
                 title="Import into game"
                 onClick={() =>
@@ -603,6 +624,7 @@ export default function Canvas({ task: t }: { task: Task }) {
           <Scan />
         </button>
       </div>
+      {shown && <Artifact item={shown} close={() => open("")} />}
       {edit && (
         <div className="float editing">
           <textarea

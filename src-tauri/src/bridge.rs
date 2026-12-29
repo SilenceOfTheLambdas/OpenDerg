@@ -79,6 +79,7 @@ fn catalog() -> Vec<V> {
  ("add_note","Post a sticky note.","text x:n y:n"),("create_frame","Create a canvas frame.","text x:n y:n w:n h:n"),
  ("get_selection","Read board selection, or all objects when all is true.","all:b"),
  ("update_object","Update canvas position, size or text at the current board revision.","objectId revision:n text x:n y:n w:n h:n"),
+ ("delete_objects","Remove items from the canvas by id (ids come from get_selection with all true). Files in the worktree are not touched.","objectIds:l"),
  ("inspect_runtime","Read running scene nodes, selected relative node properties, FPS and recent diagnostics.","path"),
  ("state","Read debugger state and unsaved scenes.",""),("get_scene_tree","Inspect the open scene.",""),("inspect_node","Read stored node properties, relative to scene root.","path"),
  ("set_property","Set a node property using a JSON scalar or vector array.","path property value:v"),
@@ -90,7 +91,7 @@ fn catalog() -> Vec<V> {
  ("list_windows","List private windows.",""),("capture_window","Capture private window by numeric XID.","window:n"),
  ("click","Click private desktop coordinates.","x:n y:n"),("type","Type text into private desktop.","text"),("key","Press a key combination.","key")
  ]{
- let mut props=json!({});for f in fields.split_whitespace(){let(k,t)=f.split_once(':').unwrap_or((f,"s"));props[k]=match t{"a"=>json!({"type":"array","items":{"type":"object","properties":{"prompt":{"type":"string"},"multiple":{"type":"boolean"},"options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"},"objectId":{"type":"string"},"recommended":{"type":"boolean"}}}}},"required":["prompt"]}}),"n"=>json!({"type":"number"}),"b"=>json!({"type":"boolean"}),"v"=>json!({}),_=>json!({"type":"string"})};}
+ let mut props=json!({});for f in fields.split_whitespace(){let(k,t)=f.split_once(':').unwrap_or((f,"s"));props[k]=match t{"a"=>json!({"type":"array","items":{"type":"object","properties":{"prompt":{"type":"string"},"multiple":{"type":"boolean"},"options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"},"objectId":{"type":"string"},"recommended":{"type":"boolean"}}}}},"required":["prompt"]}}),"n"=>json!({"type":"number"}),"b"=>json!({"type":"boolean"}),"l"=>json!({"type":"array","items":{"type":"string"}}),"v"=>json!({}),_=>json!({"type":"string"})};}
  list.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":props}}));
  }
     list
@@ -127,7 +128,12 @@ fn call(h: &Shared, id: &str, name: &str, mut a: V) -> Result<V> {
     }
     if matches!(
         name,
-        "add_image" | "add_note" | "create_frame" | "get_selection" | "update_object"
+        "add_image"
+            | "add_note"
+            | "create_frame"
+            | "get_selection"
+            | "update_object"
+            | "delete_objects"
     ) {
         let mut x = h.lock().unwrap();
         let t = x.task(id)?.clone();
@@ -141,6 +147,23 @@ fn call(h: &Shared, id: &str, name: &str, mut a: V) -> Result<V> {
             item["asset"] = json!(project::put(&x, &fs::read(path)?)?)
         }
         let b = x.data.boards.entry(t.root).or_default();
+        if name == "delete_objects" {
+            let ids: Vec<String> = serde_json::from_value(a["objectIds"].clone())?;
+            ensure!(!ids.is_empty(), "Name at least one object");
+            // All or nothing, so a stale id does not leave a partial cleanup.
+            for key in &ids {
+                ensure!(
+                    b.items.iter().any(|i| i["id"] == key.as_str()),
+                    "Unknown object {key}"
+                );
+            }
+            b.items
+                .retain(|i| !ids.iter().any(|key| i["id"] == key.as_str()));
+            b.selection.retain(|key| !ids.contains(key));
+            b.revision += 1;
+            x.save()?;
+            return Ok(json!({"deleted":ids}));
+        }
         if name == "get_selection" {
             return Ok(
                 json!({"revision":b.revision,"items":b.items.iter().filter(|i|a["all"]==true||b.selection.iter().any(|k|i["id"]==*k)).collect::<Vec<_>>()}),

@@ -19,6 +19,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 mod agent;
+mod artifacts;
 mod bridge;
 mod live;
 mod options;
@@ -96,6 +97,8 @@ struct Hub {
     answers: HashMap<String, mpsc::Sender<V>>,
     gates: HashMap<String, Arc<Mutex<()>>>,
     displays: HashMap<String, live::Display>,
+    /// Worktree trees already shown on the canvas, for tasks with an agent run.
+    baselines: HashMap<String, String>,
     runtime: tokio::runtime::Handle,
     #[cfg(feature = "desktop")]
     app: Option<tauri::AppHandle>,
@@ -135,6 +138,7 @@ impl Hub {
             answers: HashMap::new(),
             gates: HashMap::new(),
             displays: HashMap::new(),
+            baselines: HashMap::new(),
             runtime,
             #[cfg(feature = "desktop")]
             app: None,
@@ -501,6 +505,23 @@ fn main() -> Result<()> {
                         .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(),"Keep working".into()))
                         .show(move |ok|{if ok{let _=window.destroy();}});
                 }
+            })
+            .register_uri_scheme_protocol("artifact", |app, request| {
+                use tauri::http::{Response, StatusCode};
+                let shared = app.app_handle().state::<Shared>();
+                let found = artifacts::resource(shared.inner(), request.uri().path());
+                let (status, mime, body) = match found {
+                    Ok((mime, body)) => (StatusCode::OK, mime, body),
+                    Err(_) => (StatusCode::NOT_FOUND, "text/plain", vec![]),
+                };
+                Response::builder()
+                    .status(status)
+                    .header("Content-Type", mime)
+                    .header("Content-Security-Policy", artifacts::POLICY)
+                    // Lets a sandboxed page load its own scripts and styles.
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(body)
+                    .unwrap()
             })
             .invoke_handler(tauri::generate_handler![studio])
             .build(tauri::generate_context!())?
