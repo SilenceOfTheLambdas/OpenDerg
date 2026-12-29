@@ -369,26 +369,8 @@ function Restore({ id, message }: { id: string; message: string }) {
 const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
   if (["approval", "question"].includes(m.kind))
     return <Interaction m={m} id={id} />;
-  if (m.kind === "tool")
-    return (
-      <details className="tool">
-        <summary>
-          <ChevronRight />
-          {m.text}
-          <span className="grow" />
-          {m.interrupted ? (
-            "Interrupted"
-          ) : m.failed ? (
-            <span className="error">Failed</span>
-          ) : m.done ? (
-            Math.round((m.duration || 0) / 100) / 10 + "s"
-          ) : (
-            "Running"
-          )}
-        </summary>
-        <pre>{m.details}</pre>
-      </details>
-    );
+  if (m.kind === "tool") return <Tool m={m} />;
+  if (m.kind === "steps") return <Steps steps={m.steps!} />;
   if (m.kind === "plan")
     return (
       <div className="plan">
@@ -448,6 +430,7 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
   );
 });
 import { useSkills } from "./Skills";
+import { fold, Steps, Tool } from "./Steps";
 
 const noMessages: Msg[] = [];
 export default function Chat({ task: t }: { task: Task }) {
@@ -475,27 +458,10 @@ export default function Chat({ task: t }: { task: Task }) {
         !JSON.stringify(m).toLowerCase().includes(query.toLowerCase())
       )
         continue;
-      const prev = result.at(-1);
-      if (
-        m.kind === "tool" &&
-        prev?.kind === "tool" &&
-        prev.text?.split(" ×")[0] === m.text &&
-        prev.done &&
-        !prev.failed &&
-        !m.failed &&
-        !prev.interrupted &&
-        !m.interrupted &&
-        m.done
-      ) {
-        result[result.length - 1] = {
-          ...m,
-          text: m.text + " ×" + (Number(prev.text?.split(" ×")[1] || 1) + 1),
-          details: (prev.details + "\n" + m.details).slice(-20000),
-          duration: (m.duration || 0) + (prev.duration || 0),
-        };
-      } else result.push(m);
+      result.push(m);
     }
-    return result;
+    // Search shows every match, so only the full conversation is folded.
+    return query ? result : fold(result);
   }, [list, query]);
   const busy = ["queued", "working", "input", "approval", "stopping"].includes(
     t.status,

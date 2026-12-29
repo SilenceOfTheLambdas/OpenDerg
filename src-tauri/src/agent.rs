@@ -581,18 +581,13 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
                 &item["id"]
             })
             .to_owned();
-            let (msg, start, name) = tools.entry(key).or_insert_with(|| {
-                let title = match ty {
-                    "commandExecution" => "Run command",
-                    "fileChange" => "Edit files",
-                    "webSearch" => "Web search",
-                    _ => item["name"]
-                        .as_str()
-                        .or_else(|| item["tool"].as_str())
-                        .unwrap_or(ty),
-                };
-                (uid(), now(), title.to_owned())
-            });
+            let (msg, start, step) = tools
+                .entry(key)
+                .or_insert_with(|| (uid(), now(), steps::describe(&item)));
+            // Codex fills some details in only when a call completes.
+            if method == "item/completed" {
+                *step = steps::describe(&item);
+            }
             let done = method == "item/completed" || ty == "tool_result";
             let failed = item["is_error"] == true
                 || matches!(s(&item["status"]), "failed" | "declined")
@@ -601,7 +596,7 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
                 .chars()
                 .take(8000)
                 .collect::<String>();
-            x.msg(id,json!({"kind":"tool","id":msg,"text":name,"time":start,"duration":now()-*start,"done":done,"failed":failed,"details":details}))?;
+            x.msg(id,json!({"kind":"tool","id":msg,"text":step.title,"step":step.kind,"edited":step.edited,"time":start,"duration":now()-*start,"done":done,"failed":failed,"details":details}))?;
         }
         if method == "turn/plan/updated" {
             x.msg(id, json!({"kind":"plan","id":plan_id,"details":p["plan"]}))?;

@@ -26,6 +26,7 @@ mod checkpoint;
 mod live;
 mod options;
 mod project;
+mod steps;
 
 fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()

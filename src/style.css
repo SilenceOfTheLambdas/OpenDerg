@@ -1329,3 +1329,27 @@ details[open] summary {
   padding: 6px 9px;
   color: var(--muted);
 }
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tool summary .title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool summary {
+  gap: 8px;
+}
+.tool > .tool {
+  margin-top: 6px;
+}
+.steps details summary {
+  margin-bottom: 0;
+}
+.steps details[open] > summary {
+  margin-bottom: 8px;
+}

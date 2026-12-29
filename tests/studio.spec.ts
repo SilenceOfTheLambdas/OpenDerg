@@ -316,3 +316,15 @@ test("typing / suggests skills that the keyboard can pick", async ({
   await expect(page.getByRole("listbox", { name: "Skills" })).toBeHidden();
   await expect(box).toHaveValue("/comp");
 });
+
+test("tool steps fold, keeping failures in view", async ({ page }) => {
+  await page.goto("/");
+  await page.getByText("Forest ambience").first().click();
+  const steps = page.locator(".steps");
+  await expect(steps.getByText("2 steps · edited 1 file")).toBeVisible();
+  await expect(steps.getByText("Run the test suite")).toBeVisible();
+  await expect(steps.getByText("Failed")).toBeVisible();
+  await expect(steps.getByText("Notion · Query data sources")).toBeHidden();
+  await steps.getByText("2 steps").click();
+  await expect(steps.getByText("Notion · Query data sources")).toBeVisible();
+});

@@ -102,6 +102,11 @@ export type Msg = {
   done?: boolean;
   failed?: boolean;
   interrupted?: boolean;
+  /** For tool calls: what kind it is, and the files it changed. */
+  step?: string;
+  edited?: string[];
+  /** A run of tool calls, folded in the conversation. */
+  steps?: Msg[];
 };
 export const desktop = isTauri(),
   uid = () => crypto.randomUUID(),
@@ -279,7 +284,22 @@ function demo() {
         details: { command: "godot --path .", directory: "Emberfall" },
       }),
     ],
-    sample2: [msg("agent", "Ready to explore sound design.")],
+    sample2: [
+      msg("agent", "Ready to explore sound design."),
+      msg("tool", "Notion · Query data sources", { done: true, duration: 500 }),
+      msg("tool", "Edit ambience.gd +12 −3", {
+        done: true,
+        step: "edit",
+        edited: ["ambience.gd"],
+        duration: 100,
+      }),
+      msg("tool", "Run the test suite", {
+        done: true,
+        failed: true,
+        step: "command",
+        duration: 193000,
+      }),
+    ],
   };
   return {
     data: { projects: [root], tasks, boards: { [root]: board }, settings: {} },

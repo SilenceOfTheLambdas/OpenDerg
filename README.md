@@ -47,6 +47,10 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 - **Report a problem.** In **Live**, press **F8** or **Report**. A screenshot, the game's frame rate and recent errors go into the message box for you to describe what happened.
 - **Tidy up.** Rename a task from its details. Remove a project from the home list with its ×. On the canvas, drag a box to select, use the tool keys shown in each tooltip, and bring back items an agent removed.
 
+### What the agent is doing
+
+Each step is titled by what it does, such as **Run the test suite**, **Notion · Create pages** or **Edit player.gd +12 −3**. Finished steps between the agent's messages fold into one line with a count; open it to see each one. Running and failed steps stay in view. Conversations recorded earlier keep their old titles, apart from tidier service names.
+
 ### Skill suggestions
 
 Type **/** in the message box to list the commands and skills the task's agent offers, including the project's own. Type to filter, move with the arrow keys and press **Enter** or **Tab** to pick one. **Escape** closes the list. Codex skills are inserted as `$name`, which is how Codex recognises them.
