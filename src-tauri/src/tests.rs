@@ -147,7 +147,30 @@ fn real_live() -> Result<()> {
     .is_err());
     dispatch(&h, "release", args.clone())?;
     dispatch(&h, "shutdown", json!({"id":other}))?;
+    // Closing the display must also end a game that is still playing.
+    let running = || {
+        let path = task.path.to_string_lossy().into_owned();
+        fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                fs::read_to_string(e.path().join("cmdline"))
+                    .is_ok_and(|c| c.contains(&path) && c.contains("--remote-debug"))
+            })
+            .count()
+    };
+    dispatch(&h, "godot", json!({"id":id,"action":"play"}))?;
+    for _ in 0..25 {
+        if running() > 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(running(), 1, "No game process");
+    thread::sleep(Duration::from_secs(2));
     dispatch(&h, "shutdown", args.clone())?;
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(running(), 0, "The game outlived its display");
     ensure!(
         !fs::read_to_string(task.path.join("project.godot"))?.contains(live::PLUGIN),
         "Plugin leaked"

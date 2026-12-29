@@ -561,6 +561,7 @@ fn main() -> Result<()> {
         tauri::Builder::default()
             .plugin(tauri_plugin_dialog::init())
             .setup(move |app| {
+                live::reap_orphans();
                 let mut hub = Hub::open(app.path().app_data_dir()?, handle)?;
                 hub.app = Some(app.handle().clone());
                 let h = Arc::new(Mutex::new(hub));

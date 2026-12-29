@@ -167,6 +167,43 @@ impl Drop for Managed {
         }
     }
 }
+/// Set on everything started in a private display, and inherited by whatever
+/// that starts. Godot runs the game in a new session, so neither killing the
+/// editor nor its process group reaches it.
+const MARK: &str = "OPENDERG_DISPLAY";
+
+/// Kill every process whose mark, "<app pid>:<display>", matches.
+fn reap(matches: impl Fn(&str) -> bool) {
+    let prefix = format!("{MARK}=");
+    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        // Unreadable for other users' processes, which are never ours.
+        let Ok(env) = fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        let ours = env
+            .split(|b| *b == 0)
+            .filter_map(|v| std::str::from_utf8(v).ok()?.strip_prefix(&prefix))
+            .any(&matches);
+        if ours {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Games left running by an OpenDerg that was killed or crashed.
+pub fn reap_orphans() {
+    reap(|mark| {
+        mark.split(':')
+            .next()
+            .is_some_and(|app| !Path::new("/proc").join(app).exists())
+    });
+}
+
 pub struct Display {
     tmp: tempfile::TempDir,
     number: String,
@@ -187,11 +224,26 @@ impl Drop for Display {
             let _ = p.kill();
             let _ = p.wait();
         }
+        let mark = self.mark();
+        reap(|m| m == mark);
+        // A killed X server leaves its socket behind, using up display numbers.
+        if let Some(server) = self.children.first() {
+            let n = self.number.trim_start_matches(':');
+            let lock = format!("/tmp/.X{n}-lock");
+            if fs::read_to_string(&lock).is_ok_and(|pid| pid.trim() == server.id().to_string()) {
+                let _ = fs::remove_file(format!("/tmp/.X11-unix/X{n}"));
+                let _ = fs::remove_file(lock);
+            }
+        }
     }
 }
 impl Display {
+    fn mark(&self) -> String {
+        format!("{}:{}", std::process::id(), self.token)
+    }
     pub fn env(&self, c: &mut Command) {
-        c.env("DISPLAY", &self.number)
+        c.env(MARK, self.mark())
+            .env("DISPLAY", &self.number)
             .env("XAUTHORITY", self.tmp.path().join("auth"))
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("GDK_BACKEND")
@@ -489,4 +541,27 @@ pub fn call(h: &Shared, id: &str, a: &V) -> Result<V> {
     let r: V = serde_json::from_str(&line)?;
     ensure!(r["error"].is_null(), "{}", r["error"]);
     Ok(r["result"].clone())
+}
+
+#[test]
+fn reaps_processes_that_left_their_parent() -> Result<()> {
+    let mark = format!("{}:{}", std::process::id(), uid());
+    // Like Godot's game: a new session that outlives whatever started it.
+    let pid: u32 = output(
+        Command::new("sh")
+            .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+            .env(MARK, &mark),
+    )?
+    .trim()
+    .parse()?;
+    let alive =
+        || fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z"));
+    thread::sleep(Duration::from_millis(100));
+    assert!(alive());
+    reap_orphans();
+    assert!(alive(), "The app that started it is still running");
+    reap(|m| m == mark);
+    thread::sleep(Duration::from_millis(200));
+    assert!(!alive());
+    Ok(())
 }
