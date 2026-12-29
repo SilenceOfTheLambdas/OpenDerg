@@ -106,7 +106,9 @@ function ApprovalInfo({ message: m }: { message: Msg }) {
       ? "Edit project files"
       : m.operation === "item/permissions/requestApproval"
         ? "Grant permissions for this turn"
-        : m.operation;
+        : m.operation === "mcpServer/elicitation/request"
+          ? details.message
+          : m.operation;
   const explanation = details.reason || input.description;
   return (
     <>

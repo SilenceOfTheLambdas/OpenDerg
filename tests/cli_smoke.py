@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length",0)))
+        raw = self.rfile.read(int(self.headers.get("Content-Length",0)))
+        request = json.loads(raw) if raw else {}
+        interactions = "--server" in sys.argv
         if "/messages" in self.path:
             usage={"input_tokens":6,"output_tokens":4}
             message=dict(id="msg_test",type="message",model="claude-sonnet-4-5",role="assistant",content=[],usage=usage,stop_reason=None,stop_sequence=None)
@@ -25,6 +28,30 @@ class Fixture(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
+        if interactions and "Ask for a style." in str(request):
+            if "/messages" in self.path:
+                result=[c for msg in request.get("messages",[]) if isinstance(msg.get("content"),list) for c in msg["content"] if isinstance(c,dict) and c.get("type")=="tool_result"]
+                if not result:
+                    question=dict(question="Style?",header="Style",multiSelect=False,options=[dict(label="Pixel",description="Pixel art"),dict(label="Ink",description="Ink art")])
+                    events[1]["content_block"]=dict(type="tool_use",id="toolu_1",name="AskUserQuestion",input={})
+                    events[2]["delta"]=dict(type="input_json_delta",partial_json=json.dumps(dict(questions=[question])))
+                    events[4]["delta"]["stop_reason"]="tool_use"
+                elif "Pixel" not in str(result):
+                    raise AssertionError(result)
+            else:
+                result=[x for x in request.get("input",[]) if x.get("type")=="function_call_output" and x.get("call_id")=="call_1"]
+                if not result:
+                    tools=[x.get("name","") for x in request.get("tools",[])]
+                    if "mcp__openderg" not in tools:
+                        raise AssertionError("OpenDerg tools missing: "+str(tools))
+                    question=dict(prompt="Style?",options=[dict(label="Pixel"),dict(label="Ink")])
+                    call=dict(type="function_call",namespace="mcp__openderg",name="ask_user",arguments=json.dumps(dict(questions=[question])),id="fc_1",call_id="call_1",status="completed")
+                    events[1]["item"]={**call,"arguments":"","status":"in_progress"}
+                    events[2]=dict(type="response.function_call_arguments.delta",output_index=0,item_id="fc_1",delta=call["arguments"])
+                    events[3]["item"]=call
+                    events[4]["response"]["output"]=[call]
+                elif "Pixel" not in str(result):
+                    raise AssertionError(result)
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
         self.end_headers()
@@ -55,7 +82,7 @@ supports_websockets=false
         proc.stdin.write(json.dumps(v)+"\n");proc.stdin.flush()
     try:
         if codex:
-            send(id=1,method="initialize",params=dict(clientInfo=dict(name="openderg",version="0.1.0"),capabilities=dict(experimentalApi=True)))
+            send(id=1,method="initialize",params=dict(clientInfo=dict(name="openderg",version="0.2.0"),capabilities=dict(experimentalApi=True)))
         else:
             send(type="user",message=dict(role="user",content=[dict(type="text",text="Say OpenDerg fixture")]))
         streamed=False
@@ -84,6 +111,10 @@ supports_websockets=false
 if __name__=="__main__":
     server=ThreadingHTTPServer(("127.0.0.1",0),Fixture)
     threading.Thread(target=server.serve_forever,daemon=True).start()
+    if "--server" in sys.argv:
+        print(server.server_port,flush=True)
+        sys.stdin.read()
+        sys.exit(0)
     for cli in ("codex","claude"):
         with tempfile.TemporaryDirectory() as folder:
             run(cli,"http://127.0.0.1:"+str(server.server_port),pathlib.Path(folder))

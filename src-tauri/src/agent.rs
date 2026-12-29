@@ -148,6 +148,7 @@ fn native(
         },
     )?;
     let key = key.clone();
+    let elicitation = v["method"] == "mcpServer/elicitation/request";
     let mut input = p["input"].clone();
     let permissions = p["permissions"].clone();
     thread::spawn(move || {
@@ -177,7 +178,9 @@ fn native(
             };
             json!({"type":"control_response","response":{"subtype":"success","request_id":key,"response":result}})
         } else {
-            let result = if ask {
+            let result = if elicitation {
+                json!({"action":if answer==true{"accept"}else{"decline"},"content":{}})
+            } else if ask {
                 json!({"answers":answers})
             } else if permissions.is_object() {
                 json!({"permissions":if answer==true{permissions}else{json!({})},"scope":"turn"})
@@ -209,7 +212,12 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let sock = temp.path().join("agent.sock");
     let listener = UnixListener::bind(&sock)?;
-    let mcp = json!({"command":std::env::current_exe()?,"args":["--mcp",sock]});
+    let mut mcp = json!({"command":std::env::current_exe()?,"args":["--mcp",sock]});
+    // Codex starts tool servers with a filtered environment. Keep the library
+    // path so bundled or project-local WebKit still loads.
+    if let Ok(path) = std::env::var("LD_LIBRARY_PATH") {
+        mcp["env"] = json!({"LD_LIBRARY_PATH": path});
+    }
     let mut prompt = s(&a["text"]).to_owned();
     let mut images = vec![];
     {
@@ -243,6 +251,9 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
             "--include-partial-messages",
             "--permission-prompt-tool",
             "stdio",
+            // Same three question-only tools that Codex runs without asking.
+            "--allowedTools",
+            "mcp__openderg__ask_user,mcp__openderg__present_choices,mcp__openderg__request_feedback",
             "--append-system-prompt",
             INSTRUCTIONS,
             "--mcp-config",
@@ -323,7 +334,13 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
             match v["id"].as_i64() {
                 Some(1) => {
                     send(&w, json!({"method":"initialized"}))?;
-                    let mut args = json!({"cwd":t.path,"config":{"mcp_servers":{"openderg":mcp}},"developerInstructions":INSTRUCTIONS,"sandbox":"workspace-write","approvalPolicy":"on-request"});
+                    // These tools only put a question to the user, so they need no
+                    // separate permission. Every other tool asks first.
+                    let mut server = mcp.clone();
+                    for tool in ["ask_user", "present_choices", "request_feedback"] {
+                        server["tools"][tool]["approval_mode"] = json!("approve");
+                    }
+                    let mut args = json!({"cwd":t.path,"config":{"mcp_servers":{"openderg":server}},"developerInstructions":INSTRUCTIONS,"sandbox":"workspace-write","approvalPolicy":"on-request"});
                     if !t.model.is_empty() {
                         args["model"] = json!(t.model)
                     }
@@ -353,6 +370,8 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
             if (claude && v["request"]["subtype"] == "can_use_tool")
                 || method.ends_with("requestApproval")
                 || method.ends_with("requestUserInput")
+                || (method == "mcpServer/elicitation/request"
+                    && v["params"]["_meta"]["codex_approval_kind"] == "mcp_tool_call")
             {
                 native(h, id, &v, claude, w.clone())?
             } else {
