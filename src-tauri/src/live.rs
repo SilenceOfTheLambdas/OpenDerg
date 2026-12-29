@@ -1,0 +1,471 @@
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::{
+    handshake::server::{Request, Response},
+    Message,
+};
+pub const PLUGIN: &str = "res://addons/openderg_bridge/plugin.cfg";
+pub const AUTOLOAD: &str = r#"OpenDergRuntimeProbe="res://addons/openderg_bridge/runtime.gd""#;
+fn add_probe(config: &mut String) -> Result<()> {
+    ensure!(
+        !config
+            .lines()
+            .any(|line| line.trim_start().starts_with("OpenDergRuntimeProbe=")),
+        "Reserved autoload name is already taken"
+    );
+    if let Some(pos) = config.find("[autoload]") {
+        config.insert_str(pos + "[autoload]".len(), &format!("\n{AUTOLOAD}"));
+    } else {
+        config.push_str(&format!("\n[autoload]\n\n{AUTOLOAD}\n"))
+    }
+    Ok(())
+}
+pub fn engine(x: &Hub) -> &str {
+    let p = s(&x.data.settings["godot"]);
+    if p.is_empty() {
+        "godot"
+    } else {
+        p
+    }
+}
+pub fn strip(raw: &str) -> String {
+    let quoted = format!("\"{PLUGIN}\"");
+    let mut config = raw.replace(&format!("\n{AUTOLOAD}"), "");
+    if let Some(pos) = config.find("\n[autoload]") {
+        let rest = &config[pos + "\n[autoload]".len()..];
+        if rest.trim().is_empty() || rest.trim_start().starts_with('[') {
+            config.replace_range(
+                pos..pos + "\n[autoload]".len() + rest.len() - rest.trim_start().len(),
+                "\n",
+            )
+        }
+    }
+    config
+        .replace(&format!(", {quoted}"), "")
+        .replace(&format!("{quoted}, "), "")
+        .replace(&quoted, "")
+        .replace("\n[editor_plugins]\n\nenabled=PackedStringArray()\n", "")
+}
+struct Managed {
+    path: PathBuf,
+    original: String,
+    modified: String,
+}
+impl Managed {
+    fn install(p: &Path) -> Result<Self> {
+        let original = fs::read_to_string(project::file(p, "project.godot")?)?;
+        let dir = p.join("addons");
+        fs::create_dir_all(&dir)?;
+        ensure!(
+            dir.canonicalize()?.starts_with(p),
+            "External addons directory"
+        );
+        let dir = dir.join("openderg_bridge");
+        let owned = original.contains(PLUGIN)
+            && !dir.is_symlink()
+            && fs::read_to_string(dir.join("plugin.cfg"))
+                .is_ok_and(|v| v == include_str!("../../godot/plugin.cfg"))
+            && fs::read_to_string(dir.join("runtime.gd"))
+                .is_ok_and(|v| v == include_str!("../../godot/runtime.gd"))
+            && fs::read_to_string(dir.join("diagnostics.gd"))
+                .is_ok_and(|v| v == include_str!("../../godot/diagnostics.gd"))
+            && fs::read_to_string(dir.join("bridge.gd"))
+                .is_ok_and(|v| v == include_str!("../../godot/bridge.gd"));
+        if owned {
+            return Ok(Self {
+                path: p.into(),
+                original: strip(&original),
+                modified: original,
+            });
+        }
+        ensure!(
+            !original.contains(PLUGIN),
+            "Conflicting plugin entry in project.godot"
+        );
+        let mut modified = original.clone();
+        if let Some(pos) = modified.find("[editor_plugins]") {
+            let tail = &modified[pos..];
+            let section = tail.split("\n[").next().unwrap();
+            if let Some(i) = section.find("enabled=PackedStringArray(") {
+                let idx = pos + i + "enabled=PackedStringArray(".len();
+                let sep = if modified[idx..].starts_with(')') {
+                    ""
+                } else {
+                    ", "
+                };
+                modified.insert_str(idx, &format!("\"{PLUGIN}\"{sep}"));
+            } else {
+                ensure!(
+                    !section.contains("enabled="),
+                    "Unsupported plugin configuration"
+                );
+                modified.insert_str(
+                    pos + 16,
+                    &format!("\nenabled=PackedStringArray(\"{PLUGIN}\")"),
+                );
+            }
+        } else {
+            modified.push_str(&format!(
+                "\n[editor_plugins]\n\nenabled=PackedStringArray(\"{PLUGIN}\")\n"
+            ));
+        }
+        add_probe(&mut modified)?;
+        fs::create_dir(&dir).context("Managed plugin path already exists")?;
+        let m = Self {
+            path: p.into(),
+            original,
+            modified,
+        };
+        fs::write(
+            dir.join("plugin.cfg"),
+            include_str!("../../godot/plugin.cfg"),
+        )?;
+        fs::write(dir.join("bridge.gd"), include_str!("../../godot/bridge.gd"))?;
+        fs::write(
+            dir.join("runtime.gd"),
+            include_str!("../../godot/runtime.gd"),
+        )?;
+        fs::write(
+            dir.join("diagnostics.gd"),
+            include_str!("../../godot/diagnostics.gd"),
+        )?;
+        fs::write(p.join("project.godot"), &m.modified)?;
+        Ok(m)
+    }
+}
+impl Drop for Managed {
+    fn drop(&mut self) {
+        if let Ok(p) = project::file(&self.path, "project.godot") {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if raw.contains(PLUGIN) || raw.contains(AUTOLOAD) {
+                    let _ = fs::write(
+                        p,
+                        if raw == self.modified {
+                            self.original.clone()
+                        } else {
+                            strip(&raw)
+                        },
+                    );
+                }
+            }
+        }
+        let dir = self.path.join("addons/openderg_bridge");
+        if dir.canonicalize().is_ok_and(|d| d.starts_with(&self.path)) {
+            for f in [
+                "bridge.gd",
+                "bridge.gd.uid",
+                "plugin.cfg",
+                "diagnostics.gd",
+                "diagnostics.gd.uid",
+                "runtime.gd",
+                "runtime.gd.uid",
+            ] {
+                let _ = fs::remove_file(dir.join(f));
+            }
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+pub struct Display {
+    tmp: tempfile::TempDir,
+    number: String,
+    children: Vec<Child>,
+    url: String,
+    token: String,
+    port: u16,
+    relay: Option<tokio::task::JoinHandle<()>>,
+    plugin: Option<Managed>,
+    software: bool,
+}
+impl Drop for Display {
+    fn drop(&mut self) {
+        if let Some(r) = &self.relay {
+            r.abort()
+        }
+        for p in self.children.iter_mut().rev() {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+    }
+}
+impl Display {
+    pub fn env(&self, c: &mut Command) {
+        c.env("DISPLAY", &self.number)
+            .env("XAUTHORITY", self.tmp.path().join("auth"))
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("GDK_BACKEND")
+            .env_remove("QT_QPA_PLATFORM")
+            .env("XDG_SESSION_TYPE", "x11");
+    }
+    fn start(&mut self, mut c: Command) -> Result<()> {
+        self.env(&mut c);
+        let log = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.tmp.path().join("log"))?;
+        unsafe {
+            c.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+        self.children.push(
+            c.stderr(log.try_clone()?)
+                .stdout(log)
+                .spawn()
+                .with_context(|| format!("Start {:?}", c.get_program()))?,
+        );
+        Ok(())
+    }
+    fn logs(&self) -> String {
+        use std::io::{Seek, SeekFrom};
+        let mut b = vec![];
+        if let Ok(mut f) = fs::File::open(self.tmp.path().join("log")) {
+            if let Ok(meta) = f.metadata() {
+                let _ = f.seek(SeekFrom::Start(meta.len().saturating_sub(30000)));
+            }
+            let _ = f.take(30000).read_to_end(&mut b);
+        }
+        String::from_utf8_lossy(&b).into()
+    }
+    fn tool(&self, args: &[&str]) -> Result<String> {
+        let mut c = Command::new("xdotool");
+        self.env(&mut c);
+        output(c.args(args))
+    }
+}
+async fn relay(listener: std::net::TcpListener, path: PathBuf, secret: String) -> Result<()> {
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    while let Ok((tcp, _)) = listener.accept().await {
+        let secret = secret.clone();
+        let path = path.clone();
+        tokio::spawn(async move {
+            let mut ws =
+                tokio_tungstenite::accept_hdr_async(tcp, move |req: &Request, resp: Response| {
+                    if req.uri().path() == secret {
+                        Ok(resp)
+                    } else {
+                        Err(tokio_tungstenite::tungstenite::http::Response::builder()
+                            .status(403)
+                            .body(None)
+                            .unwrap())
+                    }
+                })
+                .await?;
+            let mut sock = tokio::net::UnixStream::connect(path).await?;
+            let mut bytes = vec![0; 65536];
+            loop {
+                tokio::select! {
+                msg=ws.next()=>match msg{Some(Ok(Message::Binary(data)))=>sock.write_all(&data).await?,Some(Ok(Message::Ping(_)))=>{},_=>break},
+                n=sock.read(&mut bytes)=>{let n=n?;if n==0{break}ws.send(Message::binary(bytes[..n].to_vec())).await?;}
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+    }
+    Ok(())
+}
+pub fn launch(h: &Shared, id: &str, a: &V) -> Result<V> {
+    let mut x = h.lock().unwrap();
+    if x.displays.contains_key(id) {
+        return info(&mut x, id, a);
+    }
+    let t = x.task(id)?.clone();
+    ensure!(!t.archived && !t.merged, "Task is closed");
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path();
+    let sock = path.join("rfb");
+    let n = (110..500)
+        .find(|n| {
+            !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+                && !x.displays.values().any(|d| d.number == format!(":{n}"))
+        })
+        .context("No available display")?;
+    let number = format!(":{n}");
+    let auth = path.join("auth");
+    fs::File::create(&auth)?;
+    output(
+        Command::new("xauth")
+            .arg("-f")
+            .arg(&auth)
+            .args(["add", &number, ".", &uid()]),
+    )?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
+    let secret = format!("/{}", uid());
+    let url = format!("ws://{}{secret}", server.local_addr()?);
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    let mut d = Display {
+        tmp,
+        number,
+        children: vec![],
+        token: uid(),
+        port,
+        url,
+        relay: None,
+        plugin: None,
+        software: a["software"] == true || !Path::new("/dev/dri").exists(),
+    };
+    let mut xv = Command::new("Xvnc");
+    let size = match s(&a["size"]) {
+        "1920x1080" => "1920x1080",
+        "1600x900" => "1600x900",
+        _ => "1280x720",
+    };
+    xv.args([
+        d.number.as_str(),
+        "-geometry",
+        size,
+        "-depth",
+        "24",
+        "-SecurityTypes",
+        "None",
+        "-rfbport",
+        "-1",
+        "-nolisten",
+        "tcp",
+        "-FrameRate",
+        if a["fps"] == 60 { "60" } else { "30" },
+        "-auth",
+    ])
+    .arg(auth)
+    .arg("-rfbunixpath")
+    .arg(&sock);
+    d.start(xv)?;
+    for _ in 0..80 {
+        if sock.exists() && d.tool(&["getdisplaygeometry"]).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(40))
+    }
+    ensure!(
+        sock.exists() && d.children[0].try_wait()?.is_none(),
+        "Virtual display failed: {}",
+        d.logs()
+    );
+    d.start(Command::new("openbox"))?;
+    d.plugin = Some(Managed::install(&t.path)?);
+    let mut godot = Command::new(engine(&x));
+    godot
+        .current_dir(&t.path)
+        .args([
+            "--editor",
+            "--display-driver",
+            "x11",
+            "--path",
+            ".",
+            "--max-fps",
+            "60",
+        ])
+        .env("OPENDERG_TOKEN", &d.token)
+        .env("OPENDERG_PORT", port.to_string());
+    if d.software {
+        godot
+            .args(["--rendering-method", "gl_compatibility"])
+            .env("LIBGL_ALWAYS_SOFTWARE", "1");
+    }
+    d.start(godot)?;
+    d.relay = Some(x.runtime.spawn(async move {
+        let _ = relay(server, sock, secret).await;
+    }));
+    x.displays.insert(id.into(), d);
+    info(&mut x, id, a)
+}
+pub fn info(x: &mut Hub, id: &str, a: &V) -> Result<V> {
+    let Some(d) = x.displays.get_mut(id) else {
+        return Ok(V::Null);
+    };
+    if let Some(n) = a["window"].as_u64() {
+        d.tool(&["windowactivate", &n.to_string()])?;
+    }
+    let dead = d.children.last_mut().unwrap().try_wait()?.is_some();
+    let logs = d.logs();
+    let software = d.software || logs.contains("llvmpipe") || logs.contains("softpipe");
+    Ok(
+        json!({"software":software,"url":d.url,"logs":logs,"dead":dead,"windows":if a["list"]==true{windows(d)}else{json!([])}}),
+    )
+}
+fn windows(d: &Display) -> V {
+    let ids = d
+        .tool(&["search", "--onlyvisible", "--name", "."])
+        .unwrap_or_default();
+    json!(ids
+        .lines()
+        .filter_map(|i| Some(
+            json!({"id":i.parse::<u64>().ok()?,"title":d.tool(&["getwindowname",i]).ok()?.trim()})
+        ))
+        .collect::<Vec<_>>())
+}
+pub fn call(h: &Shared, id: &str, a: &V) -> Result<V> {
+    let gate = h
+        .lock()
+        .unwrap()
+        .gates
+        .entry(id.into())
+        .or_default()
+        .clone();
+    let _guard = gate.lock().unwrap();
+    let (port, token) = {
+        let x = h.lock().unwrap();
+        let t = x.task(id)?;
+        if a["agent"] == true {
+            ensure!(
+                x.runs.contains_key(id) && !matches!(t.status.as_str(), "control" | "stopping"),
+                "User in control"
+            )
+        }
+        let d = x
+            .displays
+            .get(id)
+            .context("Launch Godot in the Live tab first")?;
+        match s(&a["action"]) {
+            "list_windows" => return Ok(windows(d)),
+            "get_errors" => return Ok(json!(d.logs())),
+            "click" => {
+                return Ok(json!(d.tool(&[
+                    "mousemove",
+                    &a["x"].to_string(),
+                    &a["y"].to_string(),
+                    "click",
+                    "1"
+                ])?))
+            }
+            "type" => return Ok(json!(d.tool(&["type", "--", s(&a["text"])])?)),
+            "key" => return Ok(json!(d.tool(&["key", "--", s(&a["key"])])?)),
+            "capture_window" | "screenshot" => {
+                let mut c = Command::new("import");
+                d.env(&mut c);
+                c.args([
+                    "-silent",
+                    "-window",
+                    &a["window"]
+                        .as_u64()
+                        .map(|i| i.to_string())
+                        .unwrap_or("root".into()),
+                ]);
+                if a["thumbnail"] == true {
+                    c.args(["-resize", "240x"]);
+                }
+                let o = c.arg("png:-").output()?;
+                ensure!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+                if a["agent"] == true || a["thumbnail"] == true {
+                    return Ok(json!({"image":B64.encode(o.stdout)}));
+                }
+                return Ok(json!(project::put(&x, &o.stdout)?));
+            }
+            _ => (d.port, d.token.clone()),
+        }
+    };
+    let mut sock = std::net::TcpStream::connect(("127.0.0.1", port))
+        .context("Godot editor bridge is starting or unavailable")?;
+    sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+    writeln!(sock, "{}", json!({"token":token,"args":a}))?;
+    let mut line = String::new();
+    BufReader::new(sock).read_line(&mut line)?;
+    let r: V = serde_json::from_str(&line)?;
+    ensure!(r["error"].is_null(), "{}", r["error"]);
+    Ok(r["result"].clone())
+}

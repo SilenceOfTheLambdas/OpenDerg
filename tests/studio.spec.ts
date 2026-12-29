@@ -1,0 +1,157 @@
+import { test, expect } from "@playwright/test";
+test("drafts, attention, approval and explicit submission", async ({
+  page,
+}) => {
+  page.on("pageerror", (e) => console.log(e.message));
+  await page.goto("/");
+  const choices = page.locator(".choice");
+  await expect(choices).toHaveCount(3);
+  await expect(page.locator(".canvas canvas")).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: "test-results/studio.png" });
+  await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
+  await choices.nth(1).click();
+  await page.getByPlaceholder("Add a comment (optional)").fill("More haze");
+  await page.locator(".composer textarea").fill("Saved draft");
+  await page.getByText("Character controller", { exact: true }).click();
+  await expect(page.locator(".permission")).toBeVisible();
+  await page.getByRole("button", { name: "Deny" }).click();
+  await expect(page.locator(".resolved")).toContainText("Denied");
+  await page.keyboard.press("Control+j");
+  await expect(page.locator(".composer textarea")).toHaveValue("Saved draft");
+  await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await choices.first().click();
+  await choices.last().click();
+  await page.getByRole("button", { name: "Submit answer" }).click();
+  await expect(page.locator(".resolved")).toContainText(
+    "Moonlit teal — More haze",
+  );
+  await expect(page.locator(".resolved")).toContainText(
+    "Drifting fog, Distant birds",
+  );
+  await expect(page.locator(".readyline")).toContainText(
+    "Ready for your next task",
+  );
+  await page.getByText("Example · Exit").click();
+  await page.screenshot({ path: "test-results/welcome.png" });
+});
+test("canvas note, undo, redo and search", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("button[title=note]").click();
+  await page.locator(".canvas canvas").click({ position: { x: 120, y: 140 } });
+  await page.getByPlaceholder("Write here…").fill("Pixel art");
+  await page.getByRole("button", { name: "Save" }).click();
+  for (const title of ["Undo", "Redo", "Search messages"])
+    await page.locator('button[title="' + title + '"]').click();
+  await page.getByPlaceholder("Search this conversation").fill("towers");
+  await expect(page.locator("article.agent")).toBeVisible();
+  await expect(page.locator("article.user")).not.toBeVisible();
+});
+
+test("long transcripts stay virtualized and searchable", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".choice")).toHaveCount(3);
+  await page.evaluate(async () => {
+    const model = await import("/src/model.ts");
+    const msgs = Array.from({ length: 10000 }, (_, i) => ({
+      id: "m" + i,
+      time: Date.now(),
+      kind: "agent",
+      text: "Scene update number " + i + " •",
+    }));
+    model.set({ chats: { ...model.get().chats, sample2: msgs } });
+  });
+  await page.getByText("Forest ambience", { exact: true }).click();
+  await expect(page.getByText("Scene update number 9999 •")).toBeVisible();
+  expect(await page.locator("article.agent").count()).toBeLessThan(70);
+  await page.locator('button[title="Search messages"]').click();
+  await page.getByPlaceholder("Search this conversation").fill("number 247 •");
+  await expect(page.locator("article.agent")).toHaveCount(1);
+  await expect(page.locator("article.agent")).toContainText("247");
+});
+
+test("cycles individual requests within a task and keeps approvals explicit", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".choice")).toHaveCount(3);
+  await page.evaluate(async () => {
+    const m = await import("/src/model.ts");
+    const { data, chats } = structuredClone(m.get());
+    data.tasks[0].pending.push("another");
+    data.tasks[1].pending = [];
+    chats.sample0.push(
+      ...Array.from({ length: 70 }, (_, i) => ({
+        id: "x" + i,
+        kind: "agent",
+        time: Date.now(),
+        text: "Progress " + i,
+      })),
+      {
+        id: "another",
+        kind: "approval",
+        status: "pending",
+        time: Date.now(),
+        operation: "Bash",
+        details: { input: { command: "godot --version" } },
+      },
+    );
+    m.set({ data, chats });
+  });
+  await page.keyboard.press("Control+j");
+  await expect(page.locator("[data-request=q0]")).toBeInViewport();
+  await page.keyboard.press("Control+j");
+  await expect(page.locator("[data-request=another]")).toBeInViewport();
+  await expect(
+    page.getByText("godot --version", { exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("button", { name: "Allow once" })).toBeVisible();
+  await page.getByRole("button", { name: "Deny" }).click();
+  await page.getByRole("button", { name: /Jump to question/ }).click();
+  await expect(page.locator("[data-request=q0]")).toBeInViewport();
+});
+test("can transfer context to a hidden conversation without sending it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator(".composer textarea").fill("Check this");
+  await page.locator('button[title="Toggle chat"]').click();
+  await expect(page.locator(".composer textarea")).toHaveCount(0);
+  await page.evaluate(async () => {
+    const m = await import("/src/model.ts");
+    m.compose("sample0", "Runtime: score = 27");
+  });
+  await expect(page.locator(".composer textarea")).toHaveValue(
+    "Check this\nRuntime: score = 27",
+  );
+  await expect(page.locator("[data-request=q0]")).toBeVisible();
+});
+
+test("loads rich formatting and highlighted Godot code on demand", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".choice")).toHaveCount(3);
+  await page.evaluate(async () => {
+    const m = await import("/src/model.ts");
+    const { chats } = m.get();
+    m.set({
+      chats: {
+        ...chats,
+        sample0: [
+          {
+            id: "code",
+            kind: "agent",
+            time: Date.now(),
+            text: "**Scene**\n\n```gdscript\nvar speed = 10\n```",
+          },
+        ],
+      },
+    });
+  });
+  await expect(page.locator("article strong")).toHaveText("Scene");
+  await expect(page.locator("pre code .hljs-number")).toHaveText("10");
+  await expect(page.getByTitle("Copy code")).toBeVisible();
+});

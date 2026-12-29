@@ -1,0 +1,29 @@
+[package]
+name="openderg"
+version="0.2.0"
+edition="2021"
+[build-dependencies]
+tauri-build= {version="2",features= [] }
+[dependencies]
+tauri= {version="2",optional=true, features = [] }
+tauri-plugin-dialog= {version="2",optional=true}
+tokio= {version="1",features= ["rt-multi-thread", "net", "io-util", "macros", "time"] }
+tokio-tungstenite="0.28"
+futures-util="0.3"
+rusqlite= {version="0.37",features= ["bundled"] }
+serde_json="1"
+serde= {version="1",features= ["derive"] }
+uuid= {version="1",features= ["v4"] }
+anyhow="1"
+base64="0.22"
+libc="0.2"
+tempfile="3"
+[features]
+default= ["desktop"]
+custom-protocol= ["tauri/custom-protocol"]
+desktop= ["dep:tauri", "dep:tauri-plugin-dialog"]
+[profile.dev]
+debug=0
+
+[profile.release]
+opt-level=2

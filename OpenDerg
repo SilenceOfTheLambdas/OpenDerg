@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -eu
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ -d "$root/.local/usr" ]]; then
+    export PATH="$PATH:$root/.local/usr/bin"
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$root/.local/usr/lib64"
+    export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$root/.local/usr/share"
+fi
+if [[ -x /usr/lib/chatgpt/resources/codex ]]; then
+    export PATH="$PATH:/usr/lib/chatgpt/resources"
+fi
+export PATH="$PATH:$HOME/.local/bin"
+if [[ -d /usr/lib64/gstreamer-1.0 ]]; then export GST_PLUGIN_PATH="/usr/lib64/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"; fi
+if [[ -x /usr/libexec/gstreamer-1.0/gst-plugin-scanner ]]; then export GST_PLUGIN_SCANNER=/usr/libexec/gstreamer-1.0/gst-plugin-scanner; fi
+images=("$root"/src-tauri/target/release/bundle/appimage/OpenDerg_0.2.0_amd64.AppImage)
+if [[ ! -x "${images[0]}" ]]; then
+    echo "Build the Linux application with npm run package:linux first." >&2
+    exit 1
+fi
+if [[ -d "$root/.local/usr" || ! -w /dev/fuse ]] || ! ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; then
+    export APPIMAGE_EXTRACT_AND_RUN=1
+fi
+exec "${images[0]}" "$@"

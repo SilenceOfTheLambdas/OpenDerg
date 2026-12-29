@@ -1,0 +1,444 @@
+use super::*;
+fn setup() -> Result<(tempfile::TempDir, tokio::runtime::Runtime, Shared, String)> {
+    let dir = tempfile::tempdir()?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let x = Arc::new(Mutex::new(Hub::open(
+        dir.path().join("studio"),
+        rt.handle().clone(),
+    )?));
+    let root = dispatch(
+        &x,
+        "project",
+        json!({"root":dir.path().join("game"),"template":"2D"}),
+    )?;
+    let id = dispatch(
+        &x,
+        "task",
+        json!({"root":root,"name":"Trees","provider":"Codex"}),
+    )?;
+    Ok((dir, rt, x, s(&id).into()))
+}
+#[test]
+fn review_and_merge() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    project::git(&t.root, &["config", "user.name", "Tester"])?;
+    project::git(&t.root, &["config", "user.email", "tester@localhost"])?;
+    fs::write(t.path.join("forest.gd"), "extends Node")?;
+    assert!(!t.root.join("forest.gd").exists());
+    let r = dispatch(&h, "review", json!({"id":id}))?;
+    assert!(s(&r["diff"]).contains("forest.gd"));
+    fs::write(t.path.join("forest.gd"), "extends Node2D")?;
+    assert!(dispatch(&h, "merge", json!({"id":id,"tree":r["tree"]})).is_err());
+    let r = dispatch(&h, "review", json!({"id":id}))?;
+    dispatch(&h, "merge", json!({"id":id,"tree":r["tree"]}))?;
+    assert!(t.root.join("forest.gd").exists());
+    Ok(())
+}
+#[test]
+fn interaction_lifecycle() -> Result<()> {
+    let (_dir, rt, h, id) = setup()?;
+    h.lock().unwrap().runs.insert(id.clone(), 0);
+    let rx = agent::request(&h, &id, json!({"kind":"approval"}))?;
+    let key = h.lock().unwrap().task(&id)?.pending[0].clone();
+    assert!(dispatch(&h, "answer", json!({"id":id,"key":key,"answer":"yes"})).is_err());
+    let args = json!({"id":id,"key":key,"answer":false});
+    dispatch(&h, "answer", args.clone())?;
+    assert_eq!(rx.recv()?, false);
+    assert!(dispatch(&h, "answer", args).is_err());
+    let _rx = agent::request(
+        &h,
+        &id,
+        json!({"kind":"question","questions":[{"prompt":"Why?"}]}),
+    )?;
+    let x = h.lock().unwrap();
+    let fresh = Hub::open(x.dir.clone(), rt.handle().clone())?;
+    assert!(fresh.task(&id)?.pending.is_empty());
+    assert_eq!(fresh.task(&id)?.status, "paused");
+    Ok(())
+}
+#[test]
+#[ignore]
+fn real_live() -> Result<()> {
+    let (_dir, rt, h, id) = setup()?;
+    let args = json!({"id":id,"software":true});
+    let display = dispatch(&h, "launch", args.clone())?;
+    use futures_util::StreamExt;
+    rt.block_on(async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(s(&display["url"])).await?;
+        let greeting = tokio::time::timeout(Duration::from_secs(4), ws.next())
+            .await?
+            .unwrap()?;
+        assert!(greeting.into_data().starts_with(b"RFB"));
+        Ok::<_, anyhow::Error>(())
+    })?;
+    let task = h.lock().unwrap().task(&id)?.clone();
+    let other = dispatch(
+        &h,
+        "task",
+        json!({"root":task.root,"name":"Other","provider":"Codex"}),
+    )?;
+    let second = dispatch(&h, "launch", json!({"id":other,"software":true}))?;
+    assert_ne!(second["url"], display["url"]);
+    let mut result = V::Null;
+    for _ in 0..60 {
+        thread::sleep(Duration::from_millis(500));
+        if let Ok(v) = dispatch(&h, "godot", json!({"id":id,"action":"get_scene_tree"})) {
+            result = v;
+            break;
+        }
+    }
+    eprintln!("{}", dispatch(&h, "display", args.clone())?["logs"]);
+    ensure!(result["name"] == "Main", "No scene: {result}");
+    fs::write(task.path.join("probe.gd"),"extends Node2D\nvar score := 27\nfunc _ready():\n    var extra = Node.new()\n    extra.name = 'Spawned'\n    add_child(extra)\n    push_warning('fixture warning')\n")?;
+    for action in [
+        "attach_script",
+        "create_node",
+        "save_scene",
+        "play",
+        "screenshot",
+        "stop",
+    ] {
+        let r = dispatch(
+            &h,
+            "godot",
+            json!({"id":id,"action":action,"class":"Sprite2D","name":"Leaf","file":"res://probe.gd"}),
+        )?;
+        eprintln!("{action} {r}");
+        if action == "play" {
+            let mut snapshot = V::Null;
+            for _ in 0..25 {
+                thread::sleep(Duration::from_millis(400));
+                match dispatch(&h, "godot", json!({"id":id,"action":"inspect_runtime"})) {
+                    Ok(v) => {
+                        snapshot = v;
+                        if snapshot["properties"]["score"] == "27" {
+                            break;
+                        }
+                    }
+                    Err(e) => eprintln!("{e}"),
+                }
+            }
+            eprintln!("{}", dispatch(&h, "display", args.clone())?["logs"]);
+            assert_eq!(snapshot["properties"]["score"], "27", "{snapshot}");
+            assert!(snapshot["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["path"] == "Spawned"));
+            assert!(
+                snapshot["errors"].to_string().contains("fixture warning"),
+                "{snapshot}"
+            );
+            let diff = dispatch(&h, "review", args.clone())?;
+            assert!(!s(&diff["diff"]).contains("openderg_bridge"));
+        }
+    }
+    assert_eq!(
+        dispatch(&h, "godot", json!({"action":"get_scene_tree","id":other}))?["children"],
+        json!([])
+    );
+    dispatch(&h, "control", args.clone())?;
+    assert!(dispatch(
+        &h,
+        "godot",
+        json!({"action":"click","agent":true,"id":id,"x":20,"y":20})
+    )
+    .is_err());
+    dispatch(&h, "release", args.clone())?;
+    dispatch(&h, "shutdown", json!({"id":other}))?;
+    dispatch(&h, "shutdown", args.clone())?;
+    ensure!(
+        !fs::read_to_string(task.path.join("project.godot"))?.contains(live::PLUGIN),
+        "Plugin leaked"
+    );
+    ensure!(
+        fs::read_to_string(task.path.join("main.tscn"))?.contains("Leaf"),
+        "Edit missing"
+    );
+    Ok(())
+}
+#[test]
+fn parallel_providers() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    let other = dispatch(
+        &h,
+        "task",
+        json!({"root":t.root,"name":"Terrain","provider":"Claude Code"}),
+    )?;
+    let keys = [id.as_str(), s(&other)];
+    for key in keys {
+        dispatch(&h, "send", json!({"id":key,"text":"Build"}))?;
+    }
+    let mut count = 0;
+    for _ in 0..300 {
+        thread::sleep(Duration::from_millis(20));
+        let mut done = true;
+        for key in keys {
+            let t = h.lock().unwrap().task(key)?.clone();
+            if t.status != "ready" {
+                done = false;
+            }
+            if matches!(t.status.as_str(), "error" | "offline") {
+                bail!("{}", dispatch(&h, "history", json!({"id":key}))?)
+            }
+            if let Some(req) = t.pending.first() {
+                count += 1;
+                let a = if t.status == "approval" {
+                    json!(false)
+                } else {
+                    json!(["Pixel"])
+                };
+                dispatch(&h, "answer", json!({"id":key,"key":req,"answer":a}))?;
+            }
+        }
+        if done {
+            assert_eq!(count, 3);
+            return Ok(());
+        }
+    }
+    bail!("Provider timeout")
+}
+
+#[test]
+fn conflicting_tasks_preserve_work() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let first = h.lock().unwrap().task(&id)?.clone();
+    let second_id = dispatch(
+        &h,
+        "task",
+        json!({"root":first.root,"name":"Hill","provider":"Codex"}),
+    )?;
+    let second = h.lock().unwrap().task(s(&second_id))?.clone();
+    for t in [&first, &second] {
+        fs::write(t.path.join("shared.txt"), &t.name)?;
+        let review = dispatch(&h, "review", json!({"id":t.id}))?;
+        let res = dispatch(&h, "merge", json!({"id":t.id,"tree":review["tree"]}));
+        if t.id == first.id {
+            res?;
+        } else {
+            assert!(res.is_err());
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(first.root.join("shared.txt"))?,
+        first.name
+    );
+    assert_eq!(
+        fs::read_to_string(second.path.join("shared.txt"))?,
+        second.name
+    );
+    assert!(project::git(&first.root, &["status", "--porcelain"])?.is_empty());
+    Ok(())
+}
+#[test]
+fn mcp_board_and_feedback() -> Result<()> {
+    let (dir, _rt, h, id) = setup()?;
+    let socket = dir.path().join("mcp.sock");
+    h.lock().unwrap().runs.insert(id.clone(), 42);
+    bridge::serve(h.clone(), id.clone(), 42, UnixListener::bind(&socket)?)?;
+    let call = move |name: &str, args: V| -> Result<V> {
+        let mut c = UnixStream::connect(&socket)?;
+        c.set_read_timeout(Some(Duration::from_secs(3)))?;
+        writeln!(
+            c,
+            "{}",
+            json!({"method":"tools/call","id":1,"params":{"name":name,"arguments":args}})
+        )?;
+        let mut line = String::new();
+        BufReader::new(c).read_line(&mut line)?;
+        let reply: V = serde_json::from_str(&line)?;
+        Ok(serde_json::from_str(s(
+            &reply["result"]["content"][0]["text"]
+        ))?)
+    };
+    let note = call("add_note", json!({"text":"Reference"}))?;
+    assert_eq!(note["text"], "Reference");
+    assert!(dispatch(&h, "board", json!({"id":id,"revision":1,"items":[]})).is_err());
+    let th = thread::spawn(move || call("ask_user", json!({"questions":[{"prompt":"Mood?"}]})));
+    for _ in 0..80 {
+        let t = h.lock().unwrap().task(&id)?.clone();
+        if let Some(key) = t.pending.first() {
+            dispatch(&h, "answer", json!({"id":id,"key":key,"answer":["Eerie"]}))?;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20))
+    }
+    assert_eq!(th.join().unwrap()?, json!(["Eerie"]));
+    h.lock().unwrap().runs.remove(&id);
+    Ok(())
+}
+
+#[test]
+fn scene_review_includes_cache_and_image_cases() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    fs::create_dir_all(t.path.join(".godot"))?;
+    fs::write(t.path.join(".godot/cache"), "ignored")?;
+    fs::write(
+        t.path.join("main.tscn"),
+        "[gd_scene format=3]\n[node name=\"New\" type=\"Node2D\"]",
+    )?;
+    fs::write(
+        t.path.join("hero.png"),
+        include_bytes!("../icons/32x32.png"),
+    )?;
+    let r = dispatch(&h, "review", json!({"id":id}))?;
+    assert_eq!(r["entries"].as_array().unwrap().len(), 2);
+    let compare =
+        |name: &str| dispatch(&h, "review", json!({"id":id,"tree":r["tree"],"file":name}));
+    let pair = compare("main.tscn")?;
+    assert!(s(&pair["before"]).contains("Main"));
+    assert!(s(&pair["after"]).contains("New"));
+    let image = compare("hero.png")?;
+    assert!(image["before"].is_null() && s(&image["after"]).starts_with("data:image/png;base64,"));
+    fs::write(t.path.join("main.tscn"), "changed")?;
+    assert!(compare("main.tscn").is_err());
+    Ok(())
+}
+
+#[test]
+fn debugger_cleanup_preserves_user_autoloads() {
+    let raw=format!("[application]\n\n[autoload]\n\n{}\nGameplay=\"*res://game.gd\"\n\n[editor_plugins]\n\nenabled=PackedStringArray(\"{}\", \"res://other.cfg\")\n",live::AUTOLOAD,live::PLUGIN);
+    let clean = live::strip(&raw);
+    assert!(clean.contains("[autoload]\n\nGameplay="));
+    assert!(clean.contains("PackedStringArray(\"res://other.cfg\")"));
+    assert!(!clean.contains("openderg_bridge"));
+}
+
+// The test harness has no --mcp entrypoint. Use a real OpenDerg executable
+// when testing installed CLIs, keeping credentials out of the entire process tree.
+pub(super) fn provider_command(claude: bool, a: &V, mut mcp: V) -> Result<(Command, V)> {
+    let Some(port) = a["fixturePort"].as_u64() else {
+        let mut cmd = Command::new("python3");
+        cmd.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/provider.py"));
+        return Ok((cmd, mcp));
+    };
+    let root = Path::new(s(&a["fixtureHome"]));
+    let url = format!("http://127.0.0.1:{port}");
+    let mut cmd = Command::new(if claude { "claude" } else { "codex" });
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("LANG", "C.UTF-8")
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root)
+        .env("CLAUDE_CONFIG_DIR", root)
+        .env("CODEX_HOME", root)
+        .env("ANTHROPIC_BASE_URL", &url)
+        .env("ANTHROPIC_API_KEY", "fixture")
+        .env("OPENAI_API_KEY", "fixture")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("NO_PROXY", "127.0.0.1,localhost");
+    if let Some(lib) = std::env::var_os("LD_LIBRARY_PATH") {
+        cmd.env("LD_LIBRARY_PATH", lib);
+    }
+    if !claude {
+        fs::write(
+            root.join("config.toml"),
+            format!(
+                r#"model_provider="fixture"
+model="gpt-5"
+[model_providers.fixture]
+name="Fixture"
+base_url="{url}/v1"
+wire_api="responses"
+supports_websockets=false
+"#
+            ),
+        )?;
+    }
+    mcp["command"] = json!(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/release/openderg")
+        .canonicalize()?);
+    Ok((cmd, mcp))
+}
+
+#[test]
+#[ignore = "requires both installed CLIs and a release build"]
+fn installed_adapters() -> Result<()> {
+    let (dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    let other = dispatch(
+        &h,
+        "task",
+        json!({"root":t.root,"name":"Terrain","provider":"Claude Code"}),
+    )?;
+    let keys = [id.as_str(), s(&other)];
+    let mut server = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cli_smoke.py"),
+            "--server",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line)?;
+    let port = line.trim().parse::<u16>()?;
+    let mut answered = vec![];
+    let result = (|| -> Result<()> {
+        for key in keys {
+            let home = dir.path().join(key);
+            fs::create_dir(&home)?;
+            dispatch(
+                &h,
+                "send",
+                json!({"id":key,"text":"Ask for a style.","fixturePort":port,"fixtureHome":home}),
+            )?;
+        }
+        for _ in 0..750 {
+            thread::sleep(Duration::from_millis(40));
+            let mut done = true;
+            for key in keys {
+                let t = h.lock().unwrap().task(key)?.clone();
+                if matches!(t.status.as_str(), "error" | "offline") {
+                    bail!(
+                        "{} {}",
+                        t.provider,
+                        dispatch(&h, "history", json!({"id":key}))?
+                    );
+                }
+                if let Some(req) = t.pending.first() {
+                    let q = h.lock().unwrap().get(req)?;
+                    ensure!(
+                        q["questions"][0]["prompt"] == "Style?",
+                        "Unexpected request: {q}"
+                    );
+                    dispatch(&h, "answer", json!({"id":key,"key":req,"answer":["Pixel"]}))?;
+                    answered.push(key);
+                }
+                if t.status != "ready" {
+                    done = false;
+                }
+            }
+            if done {
+                for key in keys {
+                    let msgs = dispatch(&h, "history", json!({"id":key}))?;
+                    ensure!(
+                        answered.contains(&key)
+                            && msgs
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|m| m["kind"] == "agent" && m["text"] == "OpenDerg fixture"),
+                        "Missing question or reply: {msgs}"
+                    );
+                }
+                return Ok(());
+            }
+        }
+        for key in keys {
+            eprintln!("{}", dispatch(&h, "history", json!({"id":key}))?);
+        }
+        bail!("Adapter test timeout")
+    })();
+    for key in keys {
+        let _ = dispatch(&h, "stop", json!({"id":key}));
+    }
+    drop(server.stdin.take());
+    server.wait()?;
+    result
+}
