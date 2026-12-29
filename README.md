@@ -47,6 +47,10 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 - **Report a problem.** In **Live**, press **F8** or **Report**. A screenshot, the game's frame rate and recent errors go into the message box for you to describe what happened.
 - **Tidy up.** Rename a task from its details. Remove a project from the home list with its ×. On the canvas, drag a box to select, use the tool keys shown in each tooltip, and bring back items an agent removed.
 
+### Playing what the agent made
+
+After the agent replies, **Play game** appears under the conversation. It opens Live, launches the main scene and gives you the controls. **Done playing** (in the chat or in Live) stops the game and hands control back without sending anything. If you want the agent to carry on from what you did, use **Done, continue agent** in Live, which sends it a screenshot. To describe a problem, use **Report** (F8).
+
 ### What the agent is doing
 
 Each step is titled by what it does, such as **Run the test suite**, **Notion · Create pages** or **Edit player.gd +12 −3**. Finished steps between the agent's messages fold into one line with a count; open it to see each one. Running and failed steps stay in view. Conversations recorded earlier keep their old titles, apart from tidier service names.

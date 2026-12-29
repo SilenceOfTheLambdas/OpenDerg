@@ -328,3 +328,10 @@ test("tool steps fold, keeping failures in view", async ({ page }) => {
   await steps.getByText("2 steps").click();
   await expect(steps.getByText("Notion · Query data sources")).toBeVisible();
 });
+
+test("a finished reply offers to play the game", async ({ page }) => {
+  await page.goto("/");
+  await page.getByText("Forest ambience").first().click();
+  await page.getByRole("button", { name: "Play game" }).click();
+  await expect(page.getByText("This example is local.")).toBeVisible();
+});

@@ -430,6 +430,7 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
   );
 });
 import { useSkills } from "./Skills";
+import { PlayButton } from "./PlayButton";
 import { fold, Steps, Tool } from "./Steps";
 
 const noMessages: Msg[] = [];
@@ -650,6 +651,10 @@ export default function Chat({ task: t }: { task: Task }) {
           {t.merged ? "Merged · Create a new task" : "Ready for your next task"}
         </div>
       )}
+      <PlayButton
+        task={t}
+        ready={!busy && list.some((m) => m.kind === "agent")}
+      />
       {["error", "offline", "paused"].includes(t.status) && last && (
         <button
           onClick={() =>

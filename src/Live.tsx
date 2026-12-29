@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import {
   Camera,
   Bug,
+  Check,
   ImagePlus,
   MousePointer2,
   Play,
@@ -26,15 +27,14 @@ import {
   set,
   get,
 } from "./model";
+import { displayDefaults, donePlaying } from "./play";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 export default function Live({ task: t }: { task: Task }) {
   const id = t.id,
     node = useRef<HTMLDivElement>(null),
     rfb = useRef<RFB>(null);
   const [display, show] = useState<any>(),
-    [options, edit] = useState(
-      prefs("display", { size: "1280x720", fps: 30, software: false }),
-    ),
+    [options, edit] = useState(prefs("display", displayDefaults)),
     [launching, wait] = useState(false),
     [connected, connect] = useState(false),
     [tree, inspect] = useState(false),
@@ -51,7 +51,11 @@ export default function Live({ task: t }: { task: Task }) {
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, 4500);
-    return () => clearInterval(timer);
+    window.addEventListener("displayChanged", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("displayChanged", refresh);
+    };
   }, [id]);
   useEffect(() => {
     if (!display?.url || !node.current) return;
@@ -130,24 +134,22 @@ export default function Live({ task: t }: { task: Task }) {
   }
   // window.confirm does not block inside the app, so this asks in the page.
   async function takeover(confirmed = false) {
-    if (!control && t.pending.length && !confirmed) {
+    if (t.pending.length && !confirmed) {
       warn(true);
       return;
     }
     warn(false);
-    if (!control) {
-      await api("control", { id });
-      return;
-    }
+    await api("control", { id });
+  }
+  // Only on request: finishing a playtest says nothing to the agent.
+  async function continueAgent() {
+    const shot = await action("screenshot");
     await api("release", { id });
-    if (t.session) {
-      const assets = [await action("screenshot")];
-      await api("resume", {
-        id,
-        text: "I have finished controlling Godot. Inspect the updated state and continue the task.",
-        assets,
-      });
-    }
+    await api("resume", {
+      id,
+      text: "I have finished controlling Godot. Inspect the updated state and continue the task.",
+      assets: [shot],
+    });
   }
   if (!display)
     return (
@@ -328,10 +330,27 @@ export default function Live({ task: t }: { task: Task }) {
           Report
         </button>
         <span className="grow" />
-        <button className="primary" onClick={() => takeover().catch(notice)}>
-          <MousePointer2 />
-          {control ? "Resume agent" : "Take control"}
-        </button>
+        {control ? (
+          <>
+            {t.session && (
+              <button onClick={() => continueAgent().catch(notice)}>
+                Done, continue agent
+              </button>
+            )}
+            <button
+              className="primary"
+              onClick={() => donePlaying(id).catch(notice)}
+            >
+              <Check />
+              Done playing
+            </button>
+          </>
+        ) : (
+          <button className="primary" onClick={() => takeover().catch(notice)}>
+            <MousePointer2 />
+            Take control
+          </button>
+        )}
       </div>
     </div>
   );

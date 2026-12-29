@@ -741,9 +741,13 @@ function App() {
     }
     window.addEventListener("keydown", keys);
     window.addEventListener("focusLive", fullscreen);
+    // Playing from a full-width conversation has to bring the game into view.
+    const show = () => max("");
+    window.addEventListener("showWorkspace", show);
     return () => {
       window.removeEventListener("keydown", keys);
       window.removeEventListener("focusLive", fullscreen);
+      window.removeEventListener("showWorkspace", show);
     };
   });
   function splitter(side: "left" | "right") {
