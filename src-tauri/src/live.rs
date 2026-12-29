@@ -52,9 +52,47 @@ struct Managed {
     original: String,
     modified: String,
 }
+const FILES: [&str; 7] = [
+    "bridge.gd",
+    "bridge.gd.uid",
+    "plugin.cfg",
+    "diagnostics.gd",
+    "diagnostics.gd.uid",
+    "runtime.gd",
+    "runtime.gd.uid",
+];
+fn remove_plugin(dir: &Path) {
+    for f in FILES {
+        let _ = fs::remove_file(dir.join(f));
+    }
+    let _ = fs::remove_dir(dir);
+}
+/// Clear what a crashed run left in the worktree, whichever version wrote it.
+fn remove_leftover(root: &Path, dir: &Path) -> Result<()> {
+    if dir.is_symlink() {
+        return Ok(());
+    }
+    if dir.exists() {
+        let ours = fs::read_to_string(dir.join("plugin.cfg")).is_ok_and(|cfg| {
+            ["name=\"OpenDerg\"", "author=\"OpenDerg\""]
+                .iter()
+                .all(|line| cfg.lines().any(|l| l == *line))
+        });
+        if !ours {
+            return Ok(());
+        }
+        remove_plugin(dir);
+    }
+    let path = project::file(root, "project.godot")?;
+    let config = fs::read_to_string(&path)?;
+    if config.contains(PLUGIN) || config.contains(AUTOLOAD) {
+        // Without the trailing blank line, so the file does not show as changed.
+        fs::write(path, format!("{}\n", strip(&config).trim_end()))?;
+    }
+    Ok(())
+}
 impl Managed {
     fn install(p: &Path) -> Result<Self> {
-        let original = fs::read_to_string(project::file(p, "project.godot")?)?;
         let dir = p.join("addons");
         fs::create_dir_all(&dir)?;
         ensure!(
@@ -62,23 +100,8 @@ impl Managed {
             "External addons directory"
         );
         let dir = dir.join("openderg_bridge");
-        let owned = original.contains(PLUGIN)
-            && !dir.is_symlink()
-            && fs::read_to_string(dir.join("plugin.cfg"))
-                .is_ok_and(|v| v == include_str!("../../godot/plugin.cfg"))
-            && fs::read_to_string(dir.join("runtime.gd"))
-                .is_ok_and(|v| v == include_str!("../../godot/runtime.gd"))
-            && fs::read_to_string(dir.join("diagnostics.gd"))
-                .is_ok_and(|v| v == include_str!("../../godot/diagnostics.gd"))
-            && fs::read_to_string(dir.join("bridge.gd"))
-                .is_ok_and(|v| v == include_str!("../../godot/bridge.gd"));
-        if owned {
-            return Ok(Self {
-                path: p.into(),
-                original: strip(&original),
-                modified: original,
-            });
-        }
+        remove_leftover(p, &dir)?;
+        let original = fs::read_to_string(project::file(p, "project.godot")?)?;
         ensure!(
             !original.contains(PLUGIN),
             "Conflicting plugin entry in project.godot"
@@ -152,18 +175,7 @@ impl Drop for Managed {
         }
         let dir = self.path.join("addons/openderg_bridge");
         if dir.canonicalize().is_ok_and(|d| d.starts_with(&self.path)) {
-            for f in [
-                "bridge.gd",
-                "bridge.gd.uid",
-                "plugin.cfg",
-                "diagnostics.gd",
-                "diagnostics.gd.uid",
-                "runtime.gd",
-                "runtime.gd.uid",
-            ] {
-                let _ = fs::remove_file(dir.join(f));
-            }
-            let _ = fs::remove_dir(dir);
+            remove_plugin(&dir);
         }
     }
 }
@@ -604,5 +616,32 @@ fn reaps_processes_that_left_their_parent() -> Result<()> {
     reap(|m| m == mark);
     thread::sleep(Duration::from_millis(200));
     assert!(!alive());
+    Ok(())
+}
+
+#[test]
+fn a_crashed_run_does_not_block_the_next() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let config = root.join("project.godot");
+    let base = "config_version=5\n\n[application]\nconfig/name=\"g\"\n";
+    fs::write(&config, base)?;
+    let dir = root.join("addons/openderg_bridge");
+    // Killed without cleaning up, then updated: the old script differs.
+    std::mem::forget(Managed::install(&root)?);
+    fs::write(dir.join("bridge.gd"), "# an older version")?;
+    drop(Managed::install(&root)?);
+    assert_eq!(fs::read_to_string(&config)?, base);
+    assert!(!dir.exists());
+    // The entry alone, without the files it names.
+    std::mem::forget(Managed::install(&root)?);
+    fs::remove_dir_all(&dir)?;
+    drop(Managed::install(&root)?);
+    assert_eq!(fs::read_to_string(&config)?, base);
+    // Someone else's folder of the same name is left alone.
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("plugin.cfg"), "[plugin]\nname=\"Mine\"\n")?;
+    assert!(Managed::install(&root).is_err());
+    assert!(dir.join("plugin.cfg").exists());
     Ok(())
 }
