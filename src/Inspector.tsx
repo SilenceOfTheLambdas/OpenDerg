@@ -71,6 +71,8 @@ export function Inspector({ id, close }: { id: string; close: () => void }) {
         report("");
       } catch (e) {
         if (!ended) report(String(e));
+        // The panel is open before the editor is ready to answer.
+        if (!ended && !live) timer = window.setTimeout(tick, 2000);
       }
       if (live && follow && !ended) timer = window.setTimeout(tick, 1200);
     }

@@ -340,6 +340,45 @@ pub fn launch(h: &Shared, id: &str, a: &V) -> Result<V> {
     x.displays.insert(id.into(), started?);
     info(&mut x, id, a)
 }
+/// Make the embedded game fill the Game tab, unless this task's editor already
+/// has a preference.
+fn fill_game_view(root: &Path) -> Result<()> {
+    let dir = root.join(".godot/editor");
+    fs::create_dir_all(&dir)?;
+    ensure!(
+        dir.canonicalize()?.starts_with(root.canonicalize()?),
+        "External .godot directory"
+    );
+    let path = dir.join("project_metadata.cfg");
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    let new = game_view(&old);
+    if new != old {
+        fs::write(path, new)?;
+    }
+    Ok(())
+}
+fn game_view(config: &str) -> String {
+    let mut out = config.to_owned();
+    if !out.lines().any(|l| l.trim() == "[game_view]") {
+        out.push_str("\n[game_view]\n\n");
+    }
+    // 1 keeps the game's aspect ratio while filling the space.
+    for (key, value) in [("embed_on_play", "true"), ("embed_size_mode", "1")] {
+        if !config.lines().any(|l| l.starts_with(&format!("{key}="))) {
+            let at = out.find("[game_view]").unwrap() + "[game_view]".len();
+            out.insert_str(at, &format!("\n{key}={value}"));
+        }
+    }
+    out
+}
+#[test]
+fn game_view_keeps_an_existing_choice() {
+    let new = game_view("[other]\n\na=1\n");
+    assert!(new.contains("a=1") && new.contains("embed_size_mode=1"));
+    assert_eq!(game_view(&new), new);
+    let chosen = "[game_view]\n\nembed_size_mode=0\nembed_on_play=false\n";
+    assert_eq!(game_view(chosen), chosen);
+}
 fn start(
     t: &Task,
     engine: &str,
@@ -402,7 +441,7 @@ fn start(
         "-nolisten",
         "tcp",
         "-FrameRate",
-        if a["fps"] == 60 { "60" } else { "30" },
+        if a["fps"] == 30 { "30" } else { "60" },
         "-auth",
     ])
     .arg(auth)
@@ -422,6 +461,8 @@ fn start(
     );
     d.start(Command::new("openbox"))?;
     d.plugin = Some(Managed::install(&t.path)?);
+    // The editor works without it, so a failure here must not stop the launch.
+    let _ = fill_game_view(&t.path);
     let mut godot = Command::new(engine);
     godot
         .current_dir(&t.path)

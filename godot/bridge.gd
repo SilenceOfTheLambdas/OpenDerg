@@ -57,6 +57,15 @@ func _enter_tree() -> void:
 	scene_changed.connect(_remember)
 	if server.listen(int(OS.get_environment("OPENDERG_PORT")), "127.0.0.1") != OK:
 		push_error("OpenDerg failed to bind editor bridge")
+	# The private display is small. Godot restores its layout after plugins
+	# load, so wait before hiding the panels.
+	get_tree().create_timer(1.5).timeout.connect(_hide_panels)
+
+# Docks come back with Godot's distraction-free button, the bottom panel from
+# its tabs.
+func _hide_panels() -> void:
+	EditorInterface.distraction_free_mode = true
+	hide_bottom_panel()
 
 func _exit_tree() -> void:
 	server.stop()
@@ -114,6 +123,8 @@ func _handle(a: Dictionary) -> Dictionary:
 		"play":
 			if EditorInterface.get_unsaved_scenes().size():
 				return {"error":"Save changes before playing"}
+			if a.get("focus",false):
+				_hide_panels()
 			if a.get("current",false):
 				EditorInterface.play_current_scene()
 			else:

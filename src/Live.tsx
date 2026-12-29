@@ -34,16 +34,21 @@ export default function Live({ task: t }: { task: Task }) {
     node = useRef<HTMLDivElement>(null),
     rfb = useRef<RFB>(null);
   const [display, show] = useState<any>(),
-    [options, edit] = useState(prefs("display", displayDefaults)),
+    [options, edit] = useState(prefs("live", displayDefaults)),
     [launching, wait] = useState(false),
     [connected, connect] = useState(false),
-    [tree, inspect] = useState(false),
+    // Open until closed, and then remembered.
+    [tree, setTree] = useState(() => prefs("inspector", true)),
     [attempt, retry] = useState(0),
     [confirm, ask] = useState(false),
     [interrupting, warn] = useState(false);
   const control = t.status === "control";
   function action(action: string, extra = {}) {
     return api("godot", { id, action, ...extra });
+  }
+  function inspect(open: boolean) {
+    setTree(open);
+    save("inspector", open);
   }
   function refresh() {
     api("display", { id, list: true }).then(show).catch(notice);
@@ -123,7 +128,7 @@ export default function Live({ task: t }: { task: Task }) {
   }, [id, display?.url]);
   async function launch() {
     wait(true);
-    save("display", options);
+    save("live", options);
     try {
       show(await api("launch", { id, ...options }));
     } catch (e) {

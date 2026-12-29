@@ -49,7 +49,7 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 
 ### Playing what the agent made
 
-After the agent replies, **Play game** appears under the conversation. It opens Live, launches the main scene and gives you the controls. **Done playing** (in the chat or in Live) stops the game and hands control back without sending anything. If you want the agent to carry on from what you did, use **Done, continue agent** in Live, which sends it a screenshot. To describe a problem, use **Report** (F8).
+After the agent replies, **Play game** appears under the conversation. It opens Live, launches the main scene to fill the editor and gives you the controls. The editor starts with its docks and bottom panel hidden, at 60 FPS; Godot’s distraction-free button (top right of the main view) brings the docks back, and the tabs along the bottom reopen that panel. **Done playing** (in the chat or in Live) stops the game and hands control back without sending anything. If you want the agent to carry on from what you did, use **Done, continue agent** in Live, which sends it a screenshot. To describe a problem, use **Report** (F8).
 
 ### What the agent is doing
 
@@ -73,7 +73,7 @@ Godot needs export templates for its exact version. Install them in Godot under 
 
 ### Inspect a playtest
 
-Open **Live → Scene tree**. The **Editor** tab shows the scene being edited. Press **Play** and choose **Running game** to see nodes created by scripts, inspect script variables and check game FPS and recent warnings. Select a node and filter by property name or value. Use the chat button to add context to the current draft. Review it before sending.
+The inspector is open beside **Live** by default; close it with its × or the **Scene tree** button, and it stays closed. The **Editor** tab shows the scene being edited. Press **Play** and choose **Running game** to see nodes created by scripts, inspect script variables and check game FPS and recent warnings. Select a node and filter by property name or value. Use the chat button to add context to the current draft. Review it before sending.
 
 While the running game tab is open, auto-refresh requests a snapshot about every 1.2 seconds. Turn it off to read a snapshot at your own pace. The agent can request the same data with `inspect_runtime` and a scene-relative node path such as `Player/Camera2D` or `.` for the root.
 

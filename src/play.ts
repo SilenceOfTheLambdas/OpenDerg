@@ -1,6 +1,6 @@
 import { api, get, prefs, set, Task } from "./model";
 
-export const displayDefaults = { size: "1280x720", fps: 30, software: false };
+export const displayDefaults = { size: "1280x720", fps: 60, software: false };
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -16,8 +16,7 @@ export async function playGame(t: Task) {
     await api("shutdown", { id });
     display = null;
   }
-  if (!display)
-    await api("launch", { id, ...prefs("display", displayDefaults) });
+  if (!display) await api("launch", { id, ...prefs("live", displayDefaults) });
   window.dispatchEvent(new Event("displayChanged"));
   // A freshly started editor takes a while to answer.
   for (let tries = 0; ; tries++) {
@@ -29,7 +28,7 @@ export async function playGame(t: Task) {
       await pause(700);
     }
   }
-  await api("godot", { id, action: "play" });
+  await api("godot", { id, action: "play", focus: true });
   await api("control", { id });
 }
 
