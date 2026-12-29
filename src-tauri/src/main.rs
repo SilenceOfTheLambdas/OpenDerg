@@ -21,6 +21,7 @@ use std::{
 mod agent;
 mod bridge;
 mod live;
+mod options;
 mod project;
 
 fn uid() -> String {
@@ -59,6 +60,10 @@ struct Task {
     from: String,
     provider: String,
     model: String,
+    /// "manual" (also when empty), "plan" or "auto".
+    mode: String,
+    /// Thinking effort; empty leaves the provider default.
+    effort: String,
     session: String,
     status: String,
     archived: bool,
@@ -289,6 +294,11 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
         }
         bail!("Waiting for agent to stop. Retry takeover.")
     }
+    if op == "options" {
+        // Starts a CLI, so it must not hold the lock.
+        let dir = h.lock().unwrap().dir.clone();
+        return options::read(&dir, s(&a["provider"]));
+    }
     if op == "review" {
         let task = h.lock().unwrap().task(id)?.clone();
         return project::review(&task, &a);
@@ -315,6 +325,21 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
             return Ok(json!(messages));
         }
         "answer" => x.resolve(id, s(&a["key"]), a["answer"].clone())?,
+        "configure" => {
+            let mode = s(&a["mode"]);
+            ensure!(
+                matches!(mode, "manual" | "plan" | "auto"),
+                "Unknown agent mode"
+            );
+            ensure!(
+                !x.runs.contains_key(id) && x.task(id)?.queue.is_none(),
+                "Wait for the agent to finish"
+            );
+            let t = x.edit(id)?;
+            t.mode = mode.into();
+            t.model = s(&a["model"]).into();
+            t.effort = s(&a["effort"]).into();
+        }
         "settings" => {
             x.data.settings = a["settings"].clone();
             x.save()?;

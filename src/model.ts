@@ -24,6 +24,8 @@ export type Task = {
   status: Status;
   provider: string;
   model: string;
+  mode?: string;
+  effort?: string;
   session?: string;
   pending: string[];
   archived?: boolean;
@@ -42,6 +44,11 @@ export type Item = {
   points?: number[];
   color?: string;
   task?: string;
+};
+export type Limit = { left: number; resetsAt: string | number | null };
+export type Options = {
+  models: { id: string; name: string; efforts: string[]; auto: boolean }[];
+  usage: { fiveHour: Limit | null; weekly: Limit | null };
 };
 export type Board = { revision: number; items: Item[]; selection: string[] };
 export type Data = {
@@ -97,6 +104,7 @@ type Store = {
   data: Data;
   sample: boolean;
   chats: Record<string, Msg[]>;
+  options: Record<string, Options>;
   active: string;
   root: string;
   view: string;
@@ -111,6 +119,7 @@ export const useStudio = create<Store>(() => ({
   data: empty,
   sample: false,
   chats: {},
+  options: {},
   active: "",
   root: "",
   view: "Canvas",
@@ -274,6 +283,30 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
       m.answer = args.answer;
       task.pending = task.pending.filter((k) => k !== args.key);
       task.status = task.pending.length ? "input" : "ready";
+    } else if (op === "options") {
+      // Illustrative values: the example never contacts a provider.
+      const efforts = ["low", "medium", "high"];
+      return {
+        models: [
+          { id: "", name: "Default model", efforts, auto: true },
+          {
+            id: "quick",
+            name: "Quick example model",
+            efforts: [],
+            auto: false,
+          },
+        ],
+        usage: {
+          fiveHour: { left: 72, resetsAt: null },
+          weekly: { left: 8, resetsAt: null },
+        },
+      } as T;
+    } else if (op === "configure") {
+      Object.assign(task, {
+        model: args.model,
+        mode: args.mode,
+        effort: args.effort,
+      });
     } else if (op === "board") {
       Object.assign(data.boards[st.root], {
         items: args.items,

@@ -33,6 +33,7 @@ import {
   Bot,
   CheckCircle2,
 } from "lucide-react";
+import Controls from "./Controls";
 const RichText = lazy(() => import("./Markdown"));
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import {
@@ -108,20 +109,23 @@ function ApprovalInfo({ message: m }: { message: Msg }) {
         ? "Grant permissions for this turn"
         : m.operation === "mcpServer/elicitation/request"
           ? details.message
-          : m.operation;
+          : m.operation === "ExitPlanMode"
+            ? "Carry out this plan?"
+            : m.operation;
   const explanation = details.reason || input.description;
   return (
     <>
       <h3>{String(label || "Permission requested")}</h3>
       {explanation && <p>{String(explanation)}</p>}
       {command && <pre>{String(command)}</pre>}
+      {input.plan && <pre>{String(input.plan)}</pre>}
       {target && <p className="resource">{String(target)}</p>}
       {details.permissions && (
         <pre>{JSON.stringify(details.permissions, null, 2)}</pre>
       )}
       <details
         className="approvalDetails"
-        open={!command && !details.permissions}
+        open={!command && !details.permissions && !input.plan}
       >
         <summary>Request details</summary>
         <pre>{JSON.stringify(details, null, 2)}</pre>
@@ -718,7 +722,7 @@ export default function Chat({ task: t }: { task: Task }) {
           >
             <Layers />
           </button>
-          <small className="grow">{t.model || t.provider}</small>
+          <span className="grow" />
           {busy ? (
             <button
               className="stop"
@@ -744,6 +748,7 @@ export default function Chat({ task: t }: { task: Task }) {
           )}
         </div>
       </div>
+      <Controls task={t} />
       {t.usage && (
         <small className="usage">
           {t.usage.total?.totalTokens ?? t.usage.tokens} tokens{" "}

@@ -1160,3 +1160,36 @@ details[open] summary {
 .plainText {
   white-space: pre-wrap;
 }
+
+.controls {
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -9px 15px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.controls select {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 3px 4px;
+  max-width: 145px;
+}
+.controls select:hover:not(:disabled) {
+  border-color: var(--line);
+  color: #f0edf5;
+}
+.limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.limit meter {
+  width: 38px;
+  height: 7px;
+}
+.limit.low {
+  color: #f6c975;
+}

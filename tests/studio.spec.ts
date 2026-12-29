@@ -155,3 +155,26 @@ test("loads rich formatting and highlighted Godot code on demand", async ({
   await expect(page.locator("pre code .hljs-number")).toHaveText("10");
   await expect(page.getByTitle("Copy code")).toBeVisible();
 });
+
+test("model, mode and effort are chosen under the composer", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const model = page.getByLabel("Model", { exact: true });
+  const mode = page.getByLabel("Mode", { exact: true });
+  const effort = page.getByLabel("Thinking effort");
+  // Settings are locked while an agent is waiting on a request.
+  await expect(mode).toBeDisabled();
+  await page.getByText("Forest ambience", { exact: true }).click();
+  await expect(mode).toHaveValue("manual");
+  await mode.selectOption("plan");
+  await effort.selectOption("high");
+  await expect(mode).toHaveValue("plan");
+  await expect(effort).toHaveValue("high");
+  await expect(page.locator(".controls")).toContainText("72% left");
+  await expect(page.locator(".limit.low")).toContainText("8% left");
+  await page.screenshot({ path: "test-results/controls.png" });
+  await model.selectOption("quick");
+  await expect(effort).toHaveCount(0);
+  await expect(mode.locator("option[value=auto]")).toBeDisabled();
+});

@@ -148,11 +148,21 @@ fn native(
         },
     )?;
     let key = key.clone();
+    let leaves_plan = claude && p["tool_name"] == "ExitPlanMode";
+    let (hub, task) = (h.clone(), id.to_owned());
     let elicitation = v["method"] == "mcpServer/elicitation/request";
     let mut input = p["input"].clone();
     let permissions = p["permissions"].clone();
     thread::spawn(move || {
         let Ok(answer) = rx.recv() else { return };
+        if leaves_plan && answer == true {
+            // Otherwise the next message would start planning again.
+            let mut x = hub.lock().unwrap();
+            if let Ok(t) = x.edit(&task) {
+                t.mode = "manual".into();
+                let _ = x.save();
+            }
+        }
         let mut answers = json!({});
         if ask && !answer.is_null() {
             for (i, item) in q.as_array().unwrap().iter().enumerate() {
@@ -192,6 +202,42 @@ fn native(
         let _ = writeln!(stdin.lock().unwrap(), "{reply}");
     });
     Ok(())
+}
+/// Manual asks before any edit, plan only reads, auto edits the worktree and has
+/// Codex review anything that needs to leave the sandbox.
+fn codex_turn(t: &Task, thread: &V, session: &V, input: &[V]) -> V {
+    let auto = t.mode == "auto";
+    let model = if t.model.is_empty() {
+        thread["model"].clone()
+    } else {
+        json!(t.model)
+    };
+    let mut turn = json!({
+        "threadId": session,
+        "input": input,
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": if auto { "auto_review" } else { "user" },
+        "sandboxPolicy": {"type": if auto { "workspaceWrite" } else { "readOnly" }},
+    });
+    let effort = if t.effort.is_empty() {
+        V::Null
+    } else {
+        json!(t.effort)
+    };
+    if !t.model.is_empty() {
+        turn["model"] = model.clone();
+    }
+    if !effort.is_null() {
+        turn["effort"] = effort.clone();
+    }
+    // Sent on every turn: a resumed thread otherwise stays in plan mode.
+    if model.is_string() {
+        turn["collaborationMode"] = json!({
+            "mode": if t.mode == "plan" { "plan" } else { "default" },
+            "settings": {"model": model, "reasoning_effort": effort, "developer_instructions": null},
+        });
+    }
+    turn
 }
 fn send(w: &Arc<Mutex<std::process::ChildStdin>>, v: V) -> Result<()> {
     writeln!(w.lock().unwrap(), "{v}")?;
@@ -265,6 +311,13 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
         if !t.model.is_empty() {
             cmd.args(["--model", &t.model]);
         }
+        if !t.effort.is_empty() {
+            cmd.args(["--effort", &t.effort]);
+        }
+        cmd.args([
+            "--permission-mode",
+            if t.mode.is_empty() { "manual" } else { &t.mode },
+        ]);
     } else {
         cmd.arg("app-server");
     }
@@ -340,7 +393,7 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
                     for tool in ["ask_user", "present_choices", "request_feedback"] {
                         server["tools"][tool]["approval_mode"] = json!("approve");
                     }
-                    let mut args = json!({"cwd":t.path,"config":{"mcp_servers":{"openderg":server}},"developerInstructions":INSTRUCTIONS,"sandbox":"workspace-write","approvalPolicy":"on-request"});
+                    let mut args = json!({"cwd":t.path,"config":{"mcp_servers":{"openderg":server}},"developerInstructions":INSTRUCTIONS,"sandbox":if t.mode=="auto"{"workspace-write"}else{"read-only"},"approvalPolicy":"on-request"});
                     if !t.model.is_empty() {
                         args["model"] = json!(t.model)
                     }
@@ -359,7 +412,7 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
                     x.save()?;
                     send(
                         &w,
-                        json!({"id":3,"method":"turn/start","params":{"threadId":session,"input":images}}),
+                        json!({"id":3,"method":"turn/start","params":codex_turn(t, &v["result"], session, &images)}),
                     )?
                 }
                 _ => {}
@@ -428,7 +481,8 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
             }
             complete = true
         }
-        if method == "item/completed" && p["item"]["type"] == "agentMessage" {
+        // Codex reports the finished proposal of plan mode as its own item.
+        if method == "item/completed" && matches!(s(&p["item"]["type"]), "agentMessage" | "plan") {
             stream = s(&p["item"]["text"]).into();
             complete = true
         }

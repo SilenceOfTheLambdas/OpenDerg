@@ -442,3 +442,55 @@ fn installed_adapters() -> Result<()> {
     server.wait()?;
     result
 }
+
+#[test]
+fn provider_models_and_limits() {
+    let c = options::claude(
+        &json!({"models":[{"value":"default","displayName":"Default","supportedEffortLevels":["low"],"supportsAutoMode":true},{"value":"old","displayName":"Old"}]}),
+        &json!({"rate_limits":{"five_hour":{"utilization":42,"resets_at":"2026-12-29T17:50:00+00:00"},"seven_day":null}}),
+    );
+    assert_eq!(c["models"][0]["id"], "");
+    assert_eq!(c["models"][1]["efforts"], json!([]));
+    assert_eq!(c["usage"]["fiveHour"]["left"], 58.0);
+    assert!(c["usage"]["weekly"].is_null());
+    let x = options::codex(
+        &json!({"data":[{"model":"a","displayName":"A","supportedReasoningEfforts":[{"reasoningEffort":"low"}]},{"model":"b","displayName":"B","isDefault":true},{"model":"c","hidden":true}]}),
+        &json!({"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1},"secondary":{"usedPercent":16,"windowDurationMins":10080}}}),
+    );
+    assert_eq!(x["models"].as_array().unwrap().len(), 3);
+    assert_eq!(x["models"][0]["name"], "Default (B)");
+    assert_eq!(x["usage"]["fiveHour"], json!({"left":0.0,"resetsAt":1000}));
+    assert_eq!(x["usage"]["weekly"]["left"], 84.0);
+}
+
+#[test]
+fn task_agent_settings() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let mut change = json!({"id":id,"mode":"plan","model":"m","effort":"high"});
+    dispatch(&h, "configure", change.clone())?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    assert_eq!(
+        (t.mode, t.model, t.effort),
+        ("plan".into(), "m".into(), "high".into())
+    );
+    change["mode"] = json!("bypassPermissions");
+    assert!(dispatch(&h, "configure", change.clone()).is_err());
+    change["mode"] = json!("auto");
+    h.lock().unwrap().runs.insert(id.clone(), 0);
+    assert!(dispatch(&h, "configure", change).is_err());
+    Ok(())
+}
+
+/// Reads the signed-in accounts, without sending a prompt.
+#[test]
+#[ignore = "requires both installed CLIs and signed-in accounts"]
+fn real_options() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for provider in ["Claude Code", "Codex"] {
+        let v = options::read(dir.path(), provider)?;
+        let models = v["models"].as_array().unwrap();
+        eprintln!("{provider}: {} models, usage {}", models.len(), v["usage"]);
+        assert!(!models.is_empty());
+    }
+    Ok(())
+}
