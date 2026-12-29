@@ -447,6 +447,8 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
     </article>
   );
 });
+import { useSkills } from "./Skills";
+
 const noMessages: Msg[] = [];
 export default function Chat({ task: t }: { task: Task }) {
   const id = t.id,
@@ -464,6 +466,7 @@ export default function Chat({ task: t }: { task: Task }) {
   const input = useRef<HTMLInputElement>(null),
     vir = useRef<VirtuosoHandle>(null),
     field = useRef<HTMLTextAreaElement>(null);
+  const skills = useSkills(t, draft.text, (text) => write({ ...draft, text }));
   const messages = useMemo(() => {
     const result: Msg[] = [];
     for (const m of list) {
@@ -707,6 +710,7 @@ export default function Chat({ task: t }: { task: Task }) {
         </div>
       )}
       <div className="composer">
+        {skills.menu}
         {draft.assets.length > 0 && (
           <div className="row attachments">
             {draft.assets.map((k) => (
@@ -738,6 +742,7 @@ export default function Chat({ task: t }: { task: Task }) {
           value={draft.text}
           onChange={(e) => write({ ...draft, text: e.target.value })}
           onKeyDown={(e) => {
+            if (skills.keys(e)) return;
             if (
               e.key === "Enter" &&
               !e.shiftKey &&

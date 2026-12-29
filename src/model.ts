@@ -346,6 +346,12 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
         text: `<body style="background:#17131f;color:#eee;font-family:system-ui;text-align:center">
 <h1>Emberfall</h1><button onclick="this.textContent='Loading the valley…'">Start game</button></body>`,
       } as T;
+    } else if (op === "skills") {
+      return [
+        { name: "code-review", description: "Review the current changes" },
+        { name: "compact", description: "Summarise the conversation so far" },
+        { name: "playtest", description: "Run the game and report problems" },
+      ] as T;
     } else if (op === "brief") {
       data.briefs = { ...data.briefs, [args.root]: args.text };
     } else if (op === "board") {

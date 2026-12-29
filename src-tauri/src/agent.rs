@@ -317,10 +317,16 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
         let brief = x.data.briefs.get(&t.root).cloned().unwrap_or_default();
         // Sent once per task, and again after an edit.
         if brief != t.briefed {
-            prompt = if brief.is_empty() {
-                format!("The project brief was removed.\n\n{prompt}")
+            let note = if brief.is_empty() {
+                "The project brief was removed.".into()
             } else {
-                format!("Project brief (applies to all work here):\n{brief}\n\n{prompt}")
+                format!("Project brief (applies to all work here):\n{brief}")
+            };
+            // A "/command" is only recognised at the very start of the message.
+            prompt = if prompt.starts_with('/') {
+                format!("{prompt}\n\n{note}")
+            } else {
+                format!("{note}\n\n{prompt}")
             };
             x.edit(id)?.briefed = brief;
         }

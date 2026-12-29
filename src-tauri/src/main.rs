@@ -321,6 +321,11 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
         let dir = h.lock().unwrap().dir.clone();
         return options::read(&dir, s(&a["provider"]));
     }
+    if op == "skills" {
+        // Project skills live in the task's own files.
+        let path = h.lock().unwrap().task(id)?.path.clone();
+        return options::skills(&path, s(&a["provider"]));
+    }
     if op == "restore" {
         checkpoint::restore(h, id, s(&a["message"]))?;
         return Ok(V::Null);

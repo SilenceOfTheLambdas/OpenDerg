@@ -290,3 +290,29 @@ test("the canvas offers a build and the example explains why not", async ({
   await page.getByRole("button", { name: "Linux", exact: true }).click();
   await expect(page.getByText("This example is local.")).toBeVisible();
 });
+
+test("typing / suggests skills that the keyboard can pick", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const box = page.locator(".composer textarea");
+  await box.fill("/");
+  const options = page
+    .getByRole("listbox", { name: "Skills" })
+    .getByRole("option");
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+  await box.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await box.press("ArrowUp");
+  await box.press("ArrowUp");
+  await expect(options.nth(2)).toHaveAttribute("aria-selected", "true");
+  await box.press("Enter");
+  await expect(box).toHaveValue(/^[/$]playtest $/);
+  await expect(page.getByRole("listbox", { name: "Skills" })).toBeHidden();
+  await box.fill("/comp");
+  await expect(options).toHaveCount(1);
+  await box.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Skills" })).toBeHidden();
+  await expect(box).toHaveValue("/comp");
+});

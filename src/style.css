@@ -1280,3 +1280,52 @@ details[open] summary {
   display: block;
   margin: 40px auto;
 }
+
+.composer {
+  position: relative;
+}
+.skills {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 280px;
+  overflow: auto;
+  z-index: 20;
+  background: #222229;
+  border: 1px solid #413e4c;
+  border-radius: 10px;
+  padding: 4px;
+}
+.skills [role="option"] {
+  padding: 6px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.skills [aria-selected="true"] {
+  background: #35304a;
+}
+.skills b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.skills b span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.skills small {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skills p {
+  margin: 0;
+  padding: 6px 9px;
+  color: var(--muted);
+}

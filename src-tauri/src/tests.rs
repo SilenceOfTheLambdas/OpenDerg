@@ -736,3 +736,30 @@ fn real_build() -> Result<()> {
     dispatch(&h, "build", json!({"id":id,"target":"windows"}))?;
     Ok(())
 }
+
+#[test]
+fn skill_lists_are_read_from_both_providers() {
+    let claude = options::claude_skills(&json!({"commands":[
+        {"name":"compact","description":"Summarise","argumentHint":""},
+        {"name":"__internal","description":""}
+    ]}));
+    assert_eq!(claude.as_array().unwrap().len(), 1);
+    let codex = options::codex_skills(&json!({"data":[{"skills":[
+        {"name":"pdf","description":"PDFs","enabled":true},
+        {"name":"off","description":"","enabled":false}
+    ]}]}));
+    assert_eq!(codex, json!([{"name":"pdf","description":"PDFs"}]));
+}
+
+#[test]
+#[ignore = "asks the installed, signed-in CLIs; sends no prompt"]
+fn real_skills() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for provider in ["Claude Code", "Codex"] {
+        let list = options::skills(dir.path(), provider)?;
+        let count = list.as_array().map_or(0, Vec::len);
+        eprintln!("{provider}: {count} skills");
+        assert!(count > 0);
+    }
+    Ok(())
+}

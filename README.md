@@ -47,6 +47,10 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 - **Report a problem.** In **Live**, press **F8** or **Report**. A screenshot, the game's frame rate and recent errors go into the message box for you to describe what happened.
 - **Tidy up.** Rename a task from its details. Remove a project from the home list with its ×. On the canvas, drag a box to select, use the tool keys shown in each tooltip, and bring back items an agent removed.
 
+### Skill suggestions
+
+Type **/** in the message box to list the commands and skills the task's agent offers, including the project's own. Type to filter, move with the arrow keys and press **Enter** or **Tab** to pick one. **Escape** closes the list. Codex skills are inserted as `$name`, which is how Codex recognises them.
+
 ### Playable builds
 
 On the canvas, **Build game** (box button) exports the task's current files for Linux or Windows and adds a card. Open the card to play a Linux build, show its folder, or delete it. Deleting the card alone leaves the files on disk.
