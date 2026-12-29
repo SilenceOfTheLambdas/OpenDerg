@@ -335,6 +335,37 @@ export function Interaction({ m, id }: { m: Msg; id: string }) {
     </section>
   );
 }
+function Restore({ id, message }: { id: string; message: string }) {
+  const [asking, ask] = useState(false);
+  if (!asking)
+    return (
+      <button className="restore" onClick={() => ask(true)}>
+        <RotateCcw size={13} />
+        Restore files to before this
+      </button>
+    );
+  return (
+    <div className="prompt">
+      <p>
+        Put this task's files back as they were before this message? Later edits
+        are undone. Close Live first.
+      </p>
+      <div className="row end">
+        <button onClick={() => ask(false)}>Cancel</button>
+        <button
+          className="danger"
+          onClick={() =>
+            api("restore", { id, message })
+              .then(() => ask(false))
+              .catch(notice)
+          }
+        >
+          Restore files
+        </button>
+      </div>
+    </div>
+  );
+}
 const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
   if (["approval", "question"].includes(m.kind))
     return <Interaction m={m} id={id} />;
@@ -377,6 +408,7 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
         {m.skipped ? " (" + m.skipped + " more in Changes)" : ""}
       </button>
     );
+  if (m.kind === "notice") return <p className="notice">{m.text}</p>;
   const user = m.kind === "user";
   const raw = <div className="plainText">{m.text}</div>;
   const body =
@@ -411,6 +443,7 @@ const Message = memo(function Message({ m, id }: { m: Msg; id: string }) {
       ) : (
         body
       )}
+      {m.checkpoint && <Restore id={id} message={m.id} />}
     </article>
   );
 });
@@ -509,10 +542,10 @@ export default function Chat({ task: t }: { task: Task }) {
   async function send() {
     if (
       !draft.text.trim() ||
-      busy ||
       t.status === "control" ||
+      t.status === "stopping" ||
       t.merged ||
-      sample
+      (sample && !busy)
     )
       return;
     try {
@@ -526,6 +559,17 @@ export default function Chat({ task: t }: { task: Task }) {
     } catch (e) {
       notice(e);
     }
+  }
+  const queued = t.followups || [];
+  // Queued text goes back to the message box, so clearing the queue loses none.
+  async function reclaim() {
+    if (!queued.length) return;
+    compose(
+      id,
+      queued.map((q) => q.text).join("\n"),
+      queued.flatMap((q) => q.assets || []),
+    );
+    await api("unqueue", { id });
   }
   function attach(keys: string[], text = "") {
     compose(id, text, keys);
@@ -647,6 +691,21 @@ export default function Chat({ task: t }: { task: Task }) {
           Restore last prompt
         </button>
       )}
+      {queued.length > 0 && (
+        <div className="queued">
+          <div className="row">
+            <small className="grow">
+              {busy
+                ? "Queued, sent after this turn"
+                : "Queued messages are on hold"}
+            </small>
+            <button onClick={() => reclaim().catch(notice)}>Edit</button>
+          </div>
+          {queued.map((q, i) => (
+            <p key={i}>{q.text}</p>
+          ))}
+        </div>
+      )}
       <div className="composer">
         {draft.assets.length > 0 && (
           <div className="row attachments">
@@ -732,29 +791,34 @@ export default function Chat({ task: t }: { task: Task }) {
             <Layers />
           </button>
           <span className="grow" />
-          {busy ? (
+          {busy && (
             <button
               className="stop"
               title="Stop agent"
-              onClick={() => api("stop", { id }).catch(notice)}
+              onClick={() =>
+                reclaim()
+                  .then(() => api("stop", { id }))
+                  .catch(notice)
+              }
             >
               <Square fill="currentColor" size={13} />
             </button>
-          ) : (
-            <button
-              className="primary"
-              aria-label="Send"
-              disabled={
-                !draft.text.trim() ||
-                t.merged ||
-                t.status === "control" ||
-                sample
-              }
-              onClick={send}
-            >
-              <ArrowUp />
-            </button>
           )}
+          <button
+            className="primary"
+            aria-label={busy ? "Queue message" : "Send"}
+            title={busy ? "Send after this turn" : "Send"}
+            disabled={
+              !draft.text.trim() ||
+              t.merged ||
+              t.status === "control" ||
+              t.status === "stopping" ||
+              (sample && !busy)
+            }
+            onClick={send}
+          >
+            <ArrowUp />
+          </button>
         </div>
       </div>
       <Controls task={t} />

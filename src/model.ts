@@ -31,6 +31,7 @@ export type Task = {
   archived?: boolean;
   merged?: boolean;
   usage?: any;
+  followups?: { text: string; assets?: string[] }[];
 };
 export type Item = {
   id: string;
@@ -89,6 +90,7 @@ export type Msg = {
   details?: any;
   assets?: string[];
   files?: string[];
+  checkpoint?: string;
   skipped?: number;
   duration?: number;
   done?: boolean;
@@ -117,6 +119,8 @@ type Store = {
   unread: string[];
   file: string;
   selected: string[];
+  /** A canvas item to scroll to. */
+  reveal: string;
   jumpTo?: { task: string; key: string };
 };
 export const useStudio = create<Store>(() => ({
@@ -132,6 +136,7 @@ export const useStudio = create<Store>(() => ({
   unread: [],
   file: "",
   selected: [],
+  reveal: "",
 }));
 export const set = useStudio.setState,
   get = useStudio.getState;
@@ -289,7 +294,13 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
     const data = structuredClone(st.data),
       chats = structuredClone(st.chats),
       task = data.tasks.find((t) => t.id === args.id)!;
-    if (op === "stop") {
+    if (op === "send") {
+      // The example has no agent; it only shows how queueing looks.
+      if (!task.pending.length) throw Error("This example has no agent");
+      task.followups = [...(task.followups || []), { text: args.text }];
+    } else if (op === "unqueue") {
+      task.followups = [];
+    } else if (op === "stop") {
       for (const m of chats[args.id])
         if (m.status === "pending") m.status = "expired";
       task.status = "paused";
@@ -342,7 +353,14 @@ export async function api<T = any>(op: string, args: any = {}): Promise<T> {
       const k = uid();
       assets.set(k, "data:image/png;base64," + args.data);
       return k as T;
-    } else if (op === "display") return null as T;
+    } else if (op === "display")
+      return (
+        args.list
+          ? null
+          : {
+              logs: "Godot Engine (example)\nERROR: Node not found: Player/Sword\n   at: player.gd:12\nReady",
+            }
+      ) as T;
     else if (op === "history") return chats[args.id] as T;
     else
       throw Error(
@@ -480,6 +498,33 @@ export async function upload(file: File | Blob) {
 export async function source(key: string) {
   if (!assets.has(key)) assets.set(key, await api("asset", { key }));
   return assets.get(key)!;
+}
+/** Place an image below everything the task already has on the board. */
+export async function addToCanvas(task: Task, asset: string, text: string) {
+  const board = get().data.boards[task.root];
+  const own = board.items.filter((i) => i.task === task.id);
+  const id = uid();
+  const item: Item = {
+    id,
+    type: "image",
+    task: task.id,
+    asset,
+    text,
+    x: own.length ? Math.min(...own.map((i) => i.x)) : 80,
+    y: own.length ? Math.max(...own.map((i) => i.y + i.h)) + 40 : 80,
+    w: 480,
+    h: 270,
+  };
+  const img = new Image();
+  img.src = await source(asset);
+  await img.decode().catch(() => {});
+  if (img.width) item.h = (item.w * img.height) / img.width;
+  await api("board", {
+    id: task.id,
+    revision: board.revision,
+    items: [...board.items, item],
+  });
+  set({ selected: [id], reveal: id, view: "Canvas" });
 }
 export function openFile(file: string) {
   set({ file: file.replace(/^res:\/\//, ""), view: "Files" });

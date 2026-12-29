@@ -296,6 +296,8 @@ pub fn handle(x: &mut Hub, op: &str, a: &V) -> Result<V> {
             if op == "merge" {
                 ensure!(!t.merged, "Already merged");
                 merge(&t, s(&a["tree"]))?;
+                checkpoint::forget(&t);
+                x.edit(id)?.followups.clear();
                 let t = x.edit(id)?;
                 t.merged = true;
                 t.status = "ready".into()
@@ -310,6 +312,7 @@ pub fn handle(x: &mut Hub, op: &str, a: &V) -> Result<V> {
                     &["worktree", "remove", "--force", t.path.to_str().unwrap()],
                 )?;
                 git(&t.root, &["branch", "-D", &t.branch])?;
+                checkpoint::forget(&t);
                 x.data.tasks.retain(|t| t.id != id);
                 if let Some(board) = x.data.boards.get_mut(&t.root) {
                     board

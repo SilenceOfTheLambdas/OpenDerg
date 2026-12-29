@@ -3,28 +3,36 @@ const INSTRUCTIONS:&str="You are a game development agent working in an isolated
 pub fn enqueue(h: &Shared, id: &str, a: V) -> Result<V> {
     {
         let mut x = h.lock().unwrap();
+        let busy = x.runs.contains_key(id) || x.task(id)?.queue.is_some();
         let t = x.task(id)?;
         ensure!(
-            !t.archived
-                && !t.merged
-                && !x.runs.contains_key(id)
-                && t.queue.is_none()
-                && t.status != "control",
+            !t.archived && !t.merged && !matches!(t.status.as_str(), "control" | "stopping"),
             "This task is busy or closed"
         );
         ensure!(!s(&a["text"]).trim().is_empty(), "Write a message");
-        x.msg(
-            id,
-            json!({"kind":"user","text":a["text"],"assets":a["assets"]}),
-        )?;
-        let t = x.edit(id)?;
-        t.queue = Some(a);
-        t.status = "queued".into();
-        t.updated = now();
+        if busy {
+            ensure!(t.followups.len() < 10, "Ten messages are already queued");
+            x.edit(id)?.followups.push(a);
+        } else {
+            start(&mut x, id, a)?;
+        }
         x.save()?;
     }
     schedule(h);
     Ok(V::Null)
+}
+/// Record the message in the transcript and hand it to the scheduler.
+fn start(x: &mut Hub, id: &str, mut a: V) -> Result<()> {
+    let message = x.msg(
+        id,
+        json!({"kind":"user","text":a["text"],"assets":a["assets"]}),
+    )?;
+    a["message"] = json!(message);
+    let t = x.edit(id)?;
+    t.queue = Some(a);
+    t.status = "queued".into();
+    t.updated = now();
+    Ok(())
 }
 pub fn schedule(h: &Shared) {
     let mut x = h.lock().unwrap();
@@ -46,6 +54,13 @@ pub fn schedule(h: &Shared) {
         let h = h.clone();
         thread::spawn(move || {
             artifacts::begin(&h, &t);
+            if let Err(e) = checkpoint::save(&h, &t, s(&a["message"])) {
+                let x = h.lock().unwrap();
+                let _ = x.msg(
+                    &t.id,
+                    json!({"kind":"error","text":format!("No checkpoint for this turn: {e:#}")}),
+                );
+            }
             let res = run(&h, &t, &a);
             // A terminated provider will never send completion events for its open tools.
             {
@@ -84,6 +99,13 @@ pub fn schedule(h: &Shared) {
                 let t = x.edit(id).unwrap();
                 t.status = state.into();
                 t.updated = now();
+                // After a failure or a takeover the queue waits for the user.
+                if matches!(state, "ready" | "review") && !t.followups.is_empty() {
+                    let next = t.followups.remove(0);
+                    if let Err(e) = start(&mut x, id, next) {
+                        let _ = x.msg(id, json!({"kind":"error","text":format!("{e:#}")}));
+                    }
+                }
                 let _ = x.save();
             }
             schedule(&h);
@@ -289,6 +311,10 @@ fn run(h: &Shared, t: &Task, a: &V) -> Result<()> {
                 images.push(json!({"type":"localImage","path":path}))
             }
         }
+    }
+    if t.restored {
+        prompt.push_str("\n\n(Note: the project files were restored to an earlier checkpoint. Read them again before relying on earlier changes.)");
+        h.lock().unwrap().edit(id)?.restored = false;
     }
     if let Some(board) = a.get("selection") {
         prompt.push_str(&format!("\nCanvas selection: {board}"));

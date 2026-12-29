@@ -12,7 +12,7 @@ if "app-server" in sys.argv:
     emit(id=1, result={})
     assert read()["method"] == "initialized"
     start = read()
-    assert start["method"] == "thread/start"
+    assert start["method"] in ("thread/start", "thread/resume")
     assert start["params"]["config"]["mcp_servers"]["openderg"]["args"][0] == "--mcp"
     emit(id=2, result={"thread": {"id": "coder"}})
     assert read()["method"] == "turn/start"

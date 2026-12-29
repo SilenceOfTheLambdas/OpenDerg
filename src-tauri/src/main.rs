@@ -21,6 +21,7 @@ use std::{
 mod agent;
 mod artifacts;
 mod bridge;
+mod checkpoint;
 mod live;
 mod options;
 mod project;
@@ -71,6 +72,10 @@ struct Task {
     merged: bool,
     pending: Vec<String>,
     queue: Option<V>,
+    /// Messages written while a turn was running, sent one per finished turn.
+    followups: Vec<V>,
+    /// Files were rolled back, which the next prompt tells the agent.
+    restored: bool,
     usage: V,
     updated: u64,
 }
@@ -303,6 +308,10 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
         let dir = h.lock().unwrap().dir.clone();
         return options::read(&dir, s(&a["provider"]));
     }
+    if op == "restore" {
+        checkpoint::restore(h, id, s(&a["message"]))?;
+        return Ok(V::Null);
+    }
     if op == "review" {
         let task = h.lock().unwrap().task(id)?.clone();
         return project::review(&task, &a);
@@ -344,6 +353,7 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
             t.model = s(&a["model"]).into();
             t.effort = s(&a["effort"]).into();
         }
+        "unqueue" => x.edit(id)?.followups.clear(),
         "settings" => {
             x.data.settings = a["settings"].clone();
             x.save()?;
@@ -372,6 +382,7 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
             }
             let t = x.edit(id)?;
             t.queue = None;
+            t.followups.clear();
             t.status = if running.is_some() {
                 "stopping"
             } else {

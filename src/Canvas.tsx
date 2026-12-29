@@ -132,6 +132,18 @@ export default function Canvas({ task: t }: { task: Task }) {
       if (!localStorage.getItem(key)) fit();
     }
   }, [size]);
+  const reveal = useStudio((x) => x.reveal);
+  useEffect(() => {
+    const i = items.find((i) => i.id === reveal);
+    if (!i || size.width <= 100) return;
+    const z = Math.min(1, (size.width - 80) / i.w, (size.height - 155) / i.h);
+    camera({
+      z,
+      x: size.width / 2 - (i.x + i.w / 2) * z,
+      y: size.height / 2 - (i.y + i.h / 2) * z,
+    });
+    set({ reveal: "" });
+  }, [reveal, size, items]);
   useEffect(() => {
     if (!first.current) save(key, cam);
   }, [cam]);

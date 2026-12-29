@@ -37,6 +37,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   boot,
+  compose,
   desktop,
   get,
   home,
@@ -528,6 +529,17 @@ function Modal({
     </Dialog.Root>
   );
 }
+/** Each error or warning with the indented lines Godot prints under it. */
+function problems(logs: string) {
+  const blocks: string[] = [];
+  let open = false;
+  for (const line of logs.split("\n")) {
+    if (open && /^\s+\S/.test(line)) blocks[blocks.length - 1] += "\n" + line;
+    else if ((open = /error|warning/i.test(line))) blocks.push(line);
+  }
+  // Godot repeats per-frame errors; show each once, newest last.
+  return [...new Set(blocks.reverse())].slice(0, 30).reverse();
+}
 function Console({ t }: { t: Task }) {
   const [tab, change] = useState("Logs"),
     [cmd, write] = useState(""),
@@ -564,12 +576,23 @@ function Console({ t }: { t: Task }) {
       <pre ref={ref}>
         {tab === "Terminal"
           ? out
-          : tab === "Errors"
+          : tab === "Logs"
             ? logs
-                .split("\n")
-                .filter((s) => /error|warning/i.test(s))
-                .join("\n")
-            : logs}
+            : problems(logs).map((p) => (
+                <div className="problem row" key={p}>
+                  <span className="grow">{p}</span>
+                  <button
+                    onClick={() =>
+                      compose(
+                        t.id,
+                        "Fix this Godot error:\n```\n" + p + "\n```",
+                      )
+                    }
+                  >
+                    Fix this
+                  </button>
+                </div>
+              ))}
       </pre>
       {tab === "Terminal" && (
         <form

@@ -203,3 +203,27 @@ test("an agent's page opens from the canvas and responds", async ({ page }) => {
   await page.getByTitle("Close preview").click();
   await expect(page.locator(".artifact")).toHaveCount(0);
 });
+
+test("a message written during a turn is queued and can be taken back", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const box = page.locator(".composer textarea");
+  await box.fill("Then add fireflies");
+  await page.getByRole("button", { name: "Queue message" }).click();
+  await expect(page.locator(".queued")).toContainText("Then add fireflies");
+  await expect(box).toHaveValue("");
+  await page.locator(".queued").getByRole("button", { name: "Edit" }).click();
+  await expect(box).toHaveValue("Then add fireflies");
+  await expect(page.locator(".queued")).toHaveCount(0);
+});
+
+test("a console error can be handed to the agent", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Console" }).click();
+  await page.getByRole("button", { name: "Errors" }).click();
+  await page.getByRole("button", { name: "Fix this" }).click();
+  await expect(page.locator(".composer textarea")).toHaveValue(
+    /Node not found: Player\/Sword\n\s+at: player.gd:12/,
+  );
+});

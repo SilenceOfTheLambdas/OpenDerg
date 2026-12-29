@@ -38,6 +38,13 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 
 ![A real Godot editor inside the Live panel](docs/live.png)
 
+### While you work
+
+- **Queue a message.** Send while the agent is busy and it goes after the current turn. Queued messages wait if the turn fails or you take control. Stop returns them to the message box.
+- **Fix an error.** In **Console → Errors**, **Fix this** puts that error in the message box.
+- **Screenshot to canvas.** In **Live**, the button beside the camera adds a screenshot to the board so you can draw on it.
+- **Restore files.** Each message sent from now on has **Restore files to before this**. It rolls back the task's files, not the conversation. Close Live first. Git-ignored files are left alone.
+
 ### Inspect a playtest
 
 Open **Live → Scene tree**. The **Editor** tab shows the scene being edited. Press **Play** and choose **Running game** to see nodes created by scripts, inspect script variables and check game FPS and recent warnings. Select a node and filter by property name or value. Use the chat button to add context to the current draft. Review it before sending.

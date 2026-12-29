@@ -559,3 +559,91 @@ fn agent_files_reach_the_canvas() -> Result<()> {
     }
     Ok(())
 }
+
+/// Wait for every queued turn of a task to finish, answering the mock provider.
+fn settle(h: &Shared, id: &str) -> Result<()> {
+    for _ in 0..400 {
+        thread::sleep(Duration::from_millis(20));
+        let t = h.lock().unwrap().task(id)?.clone();
+        if let Some(key) = t.pending.first() {
+            let m = h.lock().unwrap().get(key)?;
+            let answer = if m["kind"] == "approval" {
+                json!(false)
+            } else {
+                json!(["Pixel"])
+            };
+            let _ = dispatch(h, "answer", json!({"id":id,"key":key,"answer":answer}));
+        } else if t.queue.is_none()
+            && t.followups.is_empty()
+            && !h.lock().unwrap().runs.contains_key(id)
+        {
+            return Ok(());
+        }
+    }
+    bail!("Turns did not finish")
+}
+
+#[test]
+fn queued_messages_run_in_order() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    for text in ["first", "second", "third"] {
+        dispatch(&h, "send", json!({"id":id,"text":text}))?;
+    }
+    assert_eq!(h.lock().unwrap().task(&id)?.followups.len(), 2);
+    settle(&h, &id)?;
+    let history = dispatch(&h, "history", json!({"id":id}))?;
+    let sent: Vec<&V> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["kind"] == "user")
+        .collect();
+    let texts: Vec<_> = sent.iter().map(|m| s(&m["text"])).collect();
+    assert_eq!(texts, ["first", "second", "third"]);
+    assert!(sent.iter().all(|m| m["checkpoint"].is_string()));
+    dispatch(&h, "send", json!({"id":id,"text":"a"}))?;
+    dispatch(&h, "send", json!({"id":id,"text":"b"}))?;
+    // Stop is refused for the instant before the agent process exists.
+    for attempt in 0.. {
+        match dispatch(&h, "stop", json!({"id":id})) {
+            Ok(_) => break,
+            Err(_) if attempt < 100 => thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(e),
+        }
+    }
+    assert!(h.lock().unwrap().task(&id)?.followups.is_empty());
+    Ok(())
+}
+
+#[test]
+fn restore_rolls_files_back() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let t = h.lock().unwrap().task(&id)?.clone();
+    fs::write(t.path.join("keep.gd"), "one")?;
+    fs::write(t.path.join("gone later.gd"), "here")?;
+    fs::write(t.path.join(".gitignore"), "local.cfg\n")?;
+    let message = h
+        .lock()
+        .unwrap()
+        .msg(&id, json!({"kind":"user","text":"go"}))?;
+    checkpoint::save(&h, &t, &message)?;
+    fs::write(t.path.join("keep.gd"), "two")?;
+    fs::remove_file(t.path.join("gone later.gd"))?;
+    fs::create_dir_all(t.path.join("new/deep"))?;
+    fs::write(t.path.join("new/deep/added.gd"), "x")?;
+    fs::write(t.path.join("local.cfg"), "mine")?;
+
+    h.lock().unwrap().runs.insert(id.clone(), 0);
+    let args = json!({"id":id,"message":message});
+    assert!(dispatch(&h, "restore", args.clone()).is_err());
+    h.lock().unwrap().runs.remove(&id);
+    dispatch(&h, "restore", args)?;
+    assert_eq!(fs::read_to_string(t.path.join("keep.gd"))?, "one");
+    assert_eq!(fs::read_to_string(t.path.join("gone later.gd"))?, "here");
+    assert!(!t.path.join("new").exists());
+    assert_eq!(fs::read_to_string(t.path.join("local.cfg"))?, "mine");
+    let kept = format!("refs/openderg/{id}/before-restore:new/deep/added.gd");
+    assert_eq!(project::git(&t.path, &["show", &kept])?, "x");
+    assert!(dispatch(&h, "restore", json!({"id":id,"message":"unknown"})).is_err());
+    Ok(())
+}

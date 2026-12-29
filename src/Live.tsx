@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import {
   Camera,
+  ImagePlus,
   MousePointer2,
   Play,
   Square,
@@ -13,7 +14,17 @@ import {
 } from "lucide-react";
 import { Inspector } from "./Inspector";
 import RFB from "@novnc/novnc";
-import { api, compose, Task, notice, prefs, save, set, get } from "./model";
+import {
+  addToCanvas,
+  api,
+  compose,
+  Task,
+  notice,
+  prefs,
+  save,
+  set,
+  get,
+} from "./model";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 export default function Live({ task: t }: { task: Task }) {
   const id = t.id,
@@ -27,7 +38,8 @@ export default function Live({ task: t }: { task: Task }) {
     [connected, connect] = useState(false),
     [tree, inspect] = useState(false),
     [attempt, retry] = useState(0),
-    [confirm, ask] = useState(false);
+    [confirm, ask] = useState(false),
+    [interrupting, warn] = useState(false);
   const control = t.status === "control";
   function action(action: string, extra = {}) {
     return api("godot", { id, action, ...extra });
@@ -77,15 +89,13 @@ export default function Live({ task: t }: { task: Task }) {
       wait(false);
     }
   }
-  async function takeover() {
-    if (
-      !control &&
-      t.pending.length &&
-      !window.confirm(
-        "Taking control interrupts the agent and cancels its pending requests. Continue?",
-      )
-    )
+  // window.confirm does not block inside the app, so this asks in the page.
+  async function takeover(confirmed = false) {
+    if (!control && t.pending.length && !confirmed) {
+      warn(true);
       return;
+    }
+    warn(false);
     if (!control) {
       await api("control", { id });
       return;
@@ -220,6 +230,23 @@ export default function Live({ task: t }: { task: Task }) {
           </div>
         </div>
       )}
+      {interrupting && (
+        <div className="float editing">
+          <p>
+            Taking control interrupts the agent and cancels its pending
+            requests.
+          </p>
+          <div className="row end">
+            <button onClick={() => warn(false)}>Cancel</button>
+            <button
+              className="primary"
+              onClick={() => takeover(true).catch(notice)}
+            >
+              Take control
+            </button>
+          </div>
+        </div>
+      )}
       <div className="row bar">
         <button
           title="Play main scene"
@@ -246,6 +273,16 @@ export default function Live({ task: t }: { task: Task }) {
           }
         >
           <Camera />
+        </button>
+        <button
+          title="Add screenshot to canvas"
+          onClick={() =>
+            action("screenshot")
+              .then((key) => addToCanvas(t, key, "Playtest screenshot"))
+              .catch(notice)
+          }
+        >
+          <ImagePlus />
         </button>
         <span className="grow" />
         <button className="primary" onClick={() => takeover().catch(notice)}>
