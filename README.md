@@ -47,6 +47,12 @@ Check **Settings → Environment** for missing executables. Set an absolute path
 - **Report a problem.** In **Live**, press **F8** or **Report**. A screenshot, the game's frame rate and recent errors go into the message box for you to describe what happened.
 - **Tidy up.** Rename a task from its details. Remove a project from the home list with its ×. On the canvas, drag a box to select, use the tool keys shown in each tooltip, and bring back items an agent removed.
 
+### Playable builds
+
+On the canvas, **Build game** (box button) exports the task's current files for Linux or Windows and adds a card. Open the card to play a Linux build, show its folder, or delete it. Deleting the card alone leaves the files on disk.
+
+Godot needs export templates for its exact version. Install them in Godot under **Editor → Manage Export Templates**, and set that Godot in **Settings** if it is not the one on your `PATH`. The project needs a main scene. Its own export preset is used if it has one. Git-ignored files are not included.
+
 ### Design brief, variations and previews
 
 - **Design brief** (book button above the task list): notes such as genre, art style and controls. Each task's agent gets them with its next message, and again after you edit them.

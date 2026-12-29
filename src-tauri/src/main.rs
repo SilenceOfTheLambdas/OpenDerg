@@ -21,6 +21,7 @@ use std::{
 mod agent;
 mod artifacts;
 mod bridge;
+mod build;
 mod checkpoint;
 mod live;
 mod options;
@@ -336,6 +337,12 @@ fn dispatch(h: &Shared, op: &str, a: V) -> Result<V> {
     }
     if op == "godot" {
         return live::call(h, id, &a);
+    }
+    if op == "build" {
+        return build::create(h, id, s(&a["target"]));
+    }
+    if op == "build_action" {
+        return build::manage(h, &a);
     }
     let mut x = h.lock().unwrap();
     match op {

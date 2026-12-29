@@ -281,3 +281,12 @@ test("variations does not start agents in the example", async ({ page }) => {
   await page.getByRole("button", { name: "Start 2 tasks" }).click();
   await expect(page.getByText("This example is local.")).toBeVisible();
 });
+
+test("the canvas offers a build and the example explains why not", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTitle("Build game").click();
+  await page.getByRole("button", { name: "Linux", exact: true }).click();
+  await expect(page.getByText("This example is local.")).toBeVisible();
+});

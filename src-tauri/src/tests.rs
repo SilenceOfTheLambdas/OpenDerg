@@ -696,3 +696,43 @@ fn brief_is_given_once_and_after_edits() -> Result<()> {
     assert!(s(&sound["audio"]).starts_with("data:audio/wav;base64,"));
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a Godot with export templates; set OPENDERG_GODOT"]
+fn real_build() -> Result<()> {
+    let (_dir, _rt, h, id) = setup()?;
+    let engine = std::env::var("OPENDERG_GODOT").unwrap_or("godot".into());
+    dispatch(&h, "settings", json!({"settings":{"godot":engine}}))?;
+    let item = dispatch(&h, "build", json!({"id":id,"target":"linux"}))?;
+    let (root, path, dir) = {
+        let x = h.lock().unwrap();
+        let t = x.task(&id)?;
+        (t.root.clone(), t.path.clone(), x.dir.clone())
+    };
+    let card = h.lock().unwrap().data.boards[&root]
+        .items
+        .iter()
+        .find(|i| i["id"] == item)
+        .unwrap()
+        .clone();
+    let exe = dir.join("builds").join(s(&card["exe"]));
+    assert!(exe.is_file());
+    assert!(!path.join("export_presets.cfg").exists());
+    assert!(!path.join(".godot").exists());
+    let run = Command::new(&exe)
+        .args(["--headless", "--quit-after", "5"])
+        .output()?;
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    dispatch(
+        &h,
+        "build_action",
+        json!({"id":id,"item":item,"action":"delete"}),
+    )?;
+    assert!(!exe.exists());
+    dispatch(&h, "build", json!({"id":id,"target":"windows"}))?;
+    Ok(())
+}

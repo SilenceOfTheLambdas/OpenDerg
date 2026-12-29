@@ -35,6 +35,7 @@ import {
   Magnet,
   FolderInput,
   Eye,
+  Package,
 } from "lucide-react";
 import {
   api,
@@ -51,6 +52,7 @@ import {
   save,
 } from "./model";
 import Artifact from "./Artifact";
+import { BuildCard, NewBuild } from "./Build";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 const tools = [
   ["select", MousePointer2],
@@ -95,7 +97,9 @@ export default function Canvas({ task: t }: { task: Task }) {
     [snap, toggle] = useState(false),
     [drawing, draw] = useState<Item>(),
     [edit, editItem] = useState<Item>(),
-    [preview, open] = useState("");
+    [preview, open] = useState(""),
+    [building, build] = useState(false),
+    [picked, pick] = useState("");
   const [band, stretch] = useState<{
     x: number;
     y: number;
@@ -414,6 +418,7 @@ export default function Canvas({ task: t }: { task: Task }) {
   }
   const active = items.find((i) => i.id === sel[0]);
   const shown = items.find((i) => i.id === preview && i.file);
+  const card = items.find((i) => i.id === picked && i.type === "build");
   return (
     <div
       ref={ref}
@@ -478,6 +483,7 @@ export default function Canvas({ task: t }: { task: Task }) {
                   }}
                   onDblClick={() => {
                     if (i.file) open(i.id);
+                    else if (i.type === "build") pick(i.id);
                     else if (!line && i.type !== "image") editItem(i);
                   }}
                   onDragEnd={(e) => {
@@ -521,7 +527,7 @@ export default function Canvas({ task: t }: { task: Task }) {
                           width={i.w}
                           height={i.h}
                           fill={
-                            i.file
+                            i.file || i.type === "build"
                               ? "#25232f"
                               : note
                                 ? i.color ||
@@ -533,7 +539,7 @@ export default function Canvas({ task: t }: { task: Task }) {
                                     : "transparent"
                           }
                           stroke={
-                            i.file
+                            i.file || i.type === "build"
                               ? "#7e63c4"
                               : frame
                                 ? "#494851"
@@ -550,7 +556,9 @@ export default function Canvas({ task: t }: { task: Task }) {
                             i.file
                               ? i.file.split("/").pop() +
                                 "\n\nDouble-click to open"
-                              : i.text
+                              : i.type === "build"
+                                ? i.text + "\n\nDouble-click to open"
+                                : i.text
                           }
                           width={i.w}
                           y={frame ? -29 : 0}
@@ -701,6 +709,9 @@ export default function Canvas({ task: t }: { task: Task }) {
             <ArchiveRestore />
           </button>
         )}
+        <button title="Build game" onClick={() => build(true)}>
+          <Package />
+        </button>
         <button title="Export PNG" onClick={() => exportPng().catch(notice)}>
           <Download />
         </button>
@@ -718,6 +729,8 @@ export default function Canvas({ task: t }: { task: Task }) {
         </button>
       </div>
       {shown && <Artifact item={shown} close={() => open("")} />}
+      {building && <NewBuild task={t.id} close={() => build(false)} />}
+      {card && <BuildCard task={t.id} item={card} close={() => pick("")} />}
       {edit && (
         <div className="float editing">
           <textarea
